@@ -590,9 +590,19 @@ function lexicalScore(query: string, title: string, author: string): number {
   else if (a.includes(` ${q}`)) score += 80;
   else if (a.includes(q)) score += 35;
 
-  if (t.startsWith(q)) score += 260;
-  else if (t.includes(` ${q}`)) score += 180;
-  else if (t.includes(q)) score += 90;
+  // 2026-11-23: a title that only matches the query as part of a longer word
+  // ("homer" -> "Homeric Hymns") while the query already IS the author's name
+  // is an author search, not a title hit. Giving it the full 260 prefix credit
+  // put Homeric Hymns above The Odyssey / The Iliad for "homer". Partial-word
+  // prefixes still get full credit for non-author queries, so as-you-type
+  // autocomplete ("franken" -> Frankenstein) is unchanged.
+  const partialWordOnly = (idx: number) => {
+    const next = t.charAt(idx + q.length);
+    return next !== "" && next !== " " && !t.includes(`${q} `) && !t.endsWith(q);
+  };
+  if (t.startsWith(q)) score += isAuthorTokenMatch && partialWordOnly(0) ? 0 : 260;
+  else if (t.includes(` ${q}`)) score += isAuthorTokenMatch && partialWordOnly(t.indexOf(` ${q}`) + 1) ? 0 : 180;
+  else if (t.includes(q)) score += isAuthorTokenMatch ? 0 : 90;
 
   const qTokens = q.split(" ").filter(Boolean);
   if (qTokens.length > 1) {
@@ -620,6 +630,20 @@ function lexicalScore(query: string, title: string, author: string): number {
 
   score -= Math.max(0, t.length - q.length) * 0.12;
   return score;
+}
+
+// 2026-11-23: merchandise, not books. Full OL/GB merges pulled things like
+// "Fortnite Composition Notebook" under *leviathan* and a 2022 wall calendar
+// under *frankenstein* into positions 2-6. Dropped unless the reader actually
+// typed the word. Patterns are deliberately narrow (multi-word product
+// phrases only): a bare "notebook"/"journal"/"diary" would kill The Golden
+// Notebook, The Notebooks of Malte Laurids Brigge, A Journal of the Plague Year.
+const MERCH_RE = /\b(composition (?:notebook|book)|(?:lined|blank|ruled|dot grid|graph paper) (?:notebook|journal)|notebook journal|(?:wall|desk) calendar|\d{4} calendar|calendar \d{4}|(?:weekly|daily|monthly) planner|colou?ring books?|sketchbook|activity book|sticker book)\b/i;
+function isMerchTitle(title: string, query: string): boolean {
+  const m = title.match(MERCH_RE);
+  if (!m) return false;
+  const word = m[1].toLowerCase().split(" ").find((w) => /^[a-z]+$/.test(w) && w.length > 3) ?? "";
+  return !word || !query.toLowerCase().includes(word.replace(/s$/, ""));
 }
 
 function popularityScore(d: OLDoc): number {
@@ -1154,6 +1178,7 @@ Deno.serve(async (req) => {
       const addOlCandidate = (d: OLDoc) => {
         const displayTitle = pickDisplayTitle(q, d);
         if (!displayTitle) return;
+        if (isMerchTitle(displayTitle, q)) return;
         const author = pickLatinAuthor(d.author_name?.[0], d.author_alternative_name, q);
         const dedupKey = `${normalizeForSearch(displayTitle)}::${normalizeForSearch(author)}`;
         if (seen.has(dedupKey)) return;
@@ -1176,6 +1201,7 @@ Deno.serve(async (req) => {
       for (const item of gbItems) {
         const vi = item.volumeInfo;
         if (!vi.title || !isLatin(vi.title)) continue;
+        if (isMerchTitle(vi.title, q)) continue;
         const gbAuthor = normalizeAuthorCasing(vi.authors?.[0] ?? "Unknown");
         const dedupKey = `${normalizeForSearch(vi.title)}::${normalizeForSearch(gbAuthor)}`;
         if (seen.has(dedupKey)) continue;
