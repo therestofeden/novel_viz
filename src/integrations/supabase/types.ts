@@ -168,6 +168,7 @@ export type Database = {
       }
       canon_books: {
         Row: {
+          alias_of: number | null
           author: string
           created_at: string
           id: number
@@ -175,6 +176,7 @@ export type Database = {
           title: string
         }
         Insert: {
+          alias_of?: number | null
           author?: string
           created_at?: string
           id?: never
@@ -182,6 +184,7 @@ export type Database = {
           title: string
         }
         Update: {
+          alias_of?: number | null
           author?: string
           created_at?: string
           id?: never
