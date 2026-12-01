@@ -19,6 +19,7 @@ import { RatingDistributionSkeleton } from "@/components/RatingDistributionSkele
 const RatingDistribution = lazy(() => import("@/components/RatingDistribution"));
 import { STATUS_WORD } from "@/components/ShelfChip";
 import { Shelf3D, ShelfReadingRoom } from "@/components/Shelf3D";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { glyphSource } from "@/lib/dna-glyph";
 import type { NovelAnalysis } from "@/lib/novel-types";
 import { GLYPH_SELECT, shelfToggleClass, type Shelf3DBook } from "@/lib/shelf3d";
@@ -318,6 +319,7 @@ const Shelf = () => {
                 <BadgeCheck className="h-3.5 w-3.5" /> {membership.isMember ? "Member" : "Membership"}
               </button>
             )}
+            <ThemeToggle className="border-l border-foreground px-4" />
             <button
               onClick={async () => {
                 await signOut();

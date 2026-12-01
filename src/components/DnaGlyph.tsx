@@ -4,7 +4,6 @@ import type { NovelAnalysis } from "@/lib/novel-types";
 import {
   GLYPH_BOX,
   LABELLED_VIEWBOX,
-  NAVY,
   R_MAX,
   bookInk,
   describeGlyph,
@@ -72,22 +71,23 @@ export function DnaGlyph({
             cy={100}
             r={R_MAX}
             fill="none"
-            stroke={NAVY}
+            className="nvg-guide"
             strokeOpacity={0.3}
             strokeWidth={0.5}
             strokeDasharray="1.5 2.5"
           />
-          <path d={spokePath()} fill="none" stroke={NAVY} strokeOpacity={0.12} strokeWidth={0.5} />
+          <path d={spokePath()} fill="none" className="nvg-guide" strokeOpacity={0.12} strokeWidth={0.5} />
         </>
       )}
       <path
         d={d}
         fill={fill}
-        stroke={outline ? NAVY : undefined}
-        strokeWidth={outline ? 0.6 : undefined}
+        // edges come from index.css: navy on paper for light inks, paper on
+        // navy (dark mode) for dark inks
+        className={cn(outline && "nvg-ol", variant !== "plate" && ink.outlineDark && "nvg-ol-dark")}
         strokeLinejoin="miter"
       />
-      {variant !== "plate" && <circle cx={100} cy={100} r={variant === "mark" ? 5 : 3} fill={NAVY} />}
+      {variant !== "plate" && <circle cx={100} cy={100} r={variant === "mark" ? 5 : 3} className="nvg-dot" />}
       {showLabels &&
         labelPositions().map((p, i) => (
           <text

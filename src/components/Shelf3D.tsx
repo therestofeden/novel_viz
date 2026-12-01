@@ -12,7 +12,7 @@ import {
 } from "react";
 
 import { DnaGlyph } from "@/components/DnaGlyph";
-import { CREAM, NAVY, bookInk, definingAxes } from "@/lib/dna-glyph";
+import { bookInk, definingAxes } from "@/lib/dna-glyph";
 import {
   arrangeBooks,
   shelfDims,
@@ -60,7 +60,8 @@ function surname(author: string): string {
 
 const Book = memo(function Book({ b, i, dims }: { b: Shelf3DBook; i: number; dims: ShelfDims }) {
   const dna = shelfGlyph(b);
-  const ink = dna ? bookInk(dna) : { ink: NAVY, onInk: CREAM };
+  // no DNA: a plain spine in the page ink (navy on paper, paper on navy)
+  const ink = dna ? bookInk(dna) : { ink: "hsl(var(--foreground))", onInk: "hsl(var(--background))" };
   const { w, h } = spineSize(b.title, dims);
   const style = {
     width: w,

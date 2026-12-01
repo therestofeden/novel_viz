@@ -69,6 +69,7 @@ import { DnaTraits } from "@/components/DnaTraits";
 import { GlyphWall } from "@/components/GlyphWall";
 import { HomeLibrary, type ContinueBookView, type LibraryBook } from "@/components/HomeLibrary";
 import { glyphSource } from "@/lib/dna-glyph";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { GLYPH_SELECT } from "@/lib/shelf3d";
 import { CoverPlate } from "@/components/CoverPlate";
 import { fetchCoverUrl } from "@/lib/covers";
@@ -1583,13 +1584,14 @@ const Index = () => {
             {user && (
               <button
                 onClick={() => setGeminiDialogOpen(true)}
-                className={`flex min-h-[44px] items-center gap-2 px-3 text-sm font-medium hover:underline ${geminiKey ? "text-green-700" : "text-muted-foreground"}`}
+                className={`flex min-h-[44px] items-center gap-2 px-3 text-sm font-medium hover:underline ${geminiKey ? "text-green-700 dark:text-green-400" : "text-muted-foreground"}`}
                 title={geminiKey ? "Gemini key configured" : "Add your Gemini API key"}
               >
                 <Key className="h-4 w-4" aria-hidden="true" />
                 <span className="hidden sm:inline">{geminiKey ? "Key ✓" : "API key"}</span>
               </button>
             )}
+            <ThemeToggle />
             {user ? (
               <Link to="/shelf" className="flex min-h-[44px] items-center px-3 text-sm font-medium hover:underline">
                 Library
@@ -1631,7 +1633,7 @@ const Index = () => {
                       A reading companion
                     </span>
                     <h1 className="text-balance font-serif text-[3.5rem] font-normal leading-[0.95] tracking-[-0.03em] md:text-[5.75rem]">
-                      See the <em className="italic text-[#19629A]">shape</em> of any book.
+                      See the <em className="italic text-[#19629A] dark:text-primary">shape</em> of any book.
                     </h1>
                     <p className="max-w-[34rem] font-serif text-lg leading-[1.5] text-foreground/90 md:text-[1.3125rem]">
                       Type a title. Get its characters, its timeline and its DNA: twelve qualities drawn as one shape you
@@ -1653,7 +1655,7 @@ const Index = () => {
                               fetchAnalysis(s);
                             }}
                             disabled={loading}
-                            className="text-[#19629A] underline underline-offset-2 hover:text-foreground"
+                            className="text-[#19629A] underline underline-offset-2 hover:text-foreground dark:text-primary"
                           >
                             {s}
                           </button>
@@ -1673,7 +1675,7 @@ const Index = () => {
                     ["3", "Keep it", "Save, rate and take notes. Your library grows a shape of its own: a portrait of how you read."],
                   ].map(([n, h, body]) => (
                     <div key={n} className="flex flex-col gap-2.5">
-                      <span className="font-serif text-[2.75rem] leading-none text-[#9A6410]" aria-hidden="true">{n}</span>
+                      <span className="font-serif text-[2.75rem] leading-none text-[#9A6410] dark:text-seal" aria-hidden="true">{n}</span>
                       <h2 className="font-serif text-[1.75rem] font-normal leading-tight">{h}</h2>
                       <p className="text-base leading-[1.55] text-foreground/85">{body}</p>
                     </div>

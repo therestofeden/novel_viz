@@ -54,6 +54,8 @@ import { DnaTraits } from "@/components/DnaTraits";
 import { fetchCoverUrl } from "@/lib/covers";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
+import { ThemeToggle } from "@/components/ThemeToggle";
+
 
 type LoadState = "loading" | "found" | "not-found";
 
@@ -78,6 +80,7 @@ function BookPageHeader() {
           <Link to="/shelf" className="flex min-h-[44px] items-center px-3 text-sm font-medium hover:underline">
             Library
           </Link>
+          <ThemeToggle />
         </nav>
       </div>
     </header>

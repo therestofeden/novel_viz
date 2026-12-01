@@ -143,32 +143,45 @@
     --sidebar-ring: 206 63% 60%;
   }
 
+  /* Dark mode, 2026-12-01: "Paper & ink" inverted. The navy ink becomes the
+     page (the "Your reading shape" panel colour Stefano picked) and the warm
+     paper becomes the ink. Replaces the unused midnight #07101e set. */
   .dark {
-    --background: 217 63% 7%;          /* #07101e — midnight */
-    --foreground: 207 48% 96%;         /* #eef4f9 — cool paper */
-    --card: 217 55% 10%;
-    --card-foreground: 207 48% 96%;
-    --popover: 217 55% 10%;
-    --popover-foreground: 207 48% 96%;
-    --primary: 206 63% 60%;            /* #5ba3d9 — same accent in dark */
-    --primary-foreground: 217 63% 7%;
-    --primary-glow: 206 63% 72%;
-    --secondary: 216 40% 16%;
-    --secondary-foreground: 207 48% 96%;
-    --muted: 216 36% 14%;
-    --muted-foreground: 210 20% 58%;
+    color-scheme: dark;
+    --background: 213 67% 18%;         /* #0F2B4D: navy, the light theme's ink */
+    --foreground: 39 39% 93%;          /* #F4EFE6: paper, the light theme's page */
+    --card: 213 52% 22%;               /* one step lighter than the page */
+    --card-foreground: 39 39% 93%;
+    --popover: 213 52% 22%;
+    --popover-foreground: 39 39% 93%;
+    --primary: 206 70% 68%;            /* sky blue, lifted to pass AA on the card too */
+    --primary-foreground: 213 67% 18%;
+    --primary-glow: 206 70% 78%;
+    --secondary: 213 48% 25%;
+    --secondary-foreground: 39 39% 93%;
+    --muted: 213 46% 24%;
+    --muted-foreground: 39 18% 74%;    /* #C9C0B1: 7.9:1 on navy */
     --accent: 175 65% 50%;
-    --accent-foreground: 217 63% 7%;
-    --destructive: 24 85% 58%;
-    --destructive-foreground: 217 63% 7%;
+    --accent-foreground: 213 67% 18%;
+    --destructive: 24 85% 62%;
+    --destructive-foreground: 213 67% 18%;
     --seal: 42 85% 55%;
-    --seal-foreground: 217 63% 7%;
-    --classic: 210 15% 62%;
-    --classic-foreground: 217 63% 7%;
-    --border: 207 48% 96%;
-    --border-soft: 216 30% 22%;
-    --input: 207 48% 96%;
-    --ring: 206 63% 60%;
+    --seal-foreground: 213 67% 18%;
+    --classic: 210 20% 70%;
+    --classic-foreground: 213 67% 18%;
+    --border: 39 39% 93%;
+    --border-soft: 213 40% 32%;
+    --input: 39 39% 93%;
+    --ring: 206 70% 68%;
+    --ink-blue: 39 39% 93%;
+    --sidebar-background: 213 67% 18%;
+    --sidebar-foreground: 39 39% 93%;
+    --sidebar-primary: 206 70% 68%;
+    --sidebar-primary-foreground: 213 67% 18%;
+    --sidebar-accent: 213 48% 25%;
+    --sidebar-accent-foreground: 39 39% 93%;
+    --sidebar-border: 39 39% 93%;
+    --sidebar-ring: 206 70% 68%;
   }
 }
 
@@ -365,3 +378,12 @@
     padding-right: max(0px, env(safe-area-inset-right));
   }
 }
+
+/* DNA glyph on the page (2026-12-01 dark mode). Ring, spokes and centre dot
+   follow the page ink; light inks get a navy edge on paper, dark inks a paper
+   edge on navy (see BookInk.outline / outlineDark in src/lib/dna-glyph.ts). */
+.nvg-guide { stroke: hsl(var(--foreground)); }
+.nvg-dot { fill: hsl(var(--foreground)); }
+.nvg-ol { stroke: #0f2b4d; stroke-width: 0.6px; }
+.dark .nvg-ol { stroke: none; }
+.dark .nvg-ol-dark { stroke: hsl(var(--foreground)); stroke-width: 0.7px; }

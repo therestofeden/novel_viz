@@ -188,6 +188,8 @@ export interface BookInk {
   inkText: string;
   /** true when the ink alone is too light to outline petals on paper (needs a navy edge) */
   outline: boolean;
+  /** dark mode: true when the ink is too dark to read on the navy page (needs a paper edge) */
+  outlineDark: boolean;
   family: "warm" | "cool";
 }
 
@@ -249,7 +251,7 @@ function deriveInk(ink: string, family: "warm" | "cool"): BookInk {
     inkText = darken(ink, f);
     if (contrast(inkText, PAPER) >= 4.5 && contrast(inkText, PAPER_CURRENT) >= 4.5) break;
   }
-  return { ink, onInk, inkText, outline: contrast(ink, PAPER) < 3, family };
+  return { ink, onInk, inkText, outline: contrast(ink, PAPER) < 3, outlineDark: contrast(ink, NAVY) < 3, family };
 }
 
 /** Core rule, separated from NovelAnalysis so it is easy to test. */

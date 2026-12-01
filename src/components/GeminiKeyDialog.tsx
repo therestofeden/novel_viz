@@ -103,7 +103,7 @@ export const GeminiKeyDialog = ({ open, onClose }: Props) => {
 
           {geminiKey && (
             <div className="meta flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Check className="h-3 w-3 text-green-600" />
+              <Check className="h-3 w-3 text-green-600 dark:text-green-400" />
               A key is currently saved. Replace it above or remove it.
             </div>
           )}

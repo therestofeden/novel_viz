@@ -142,7 +142,7 @@ async function resolve(title: string, author: string): Promise<Resolved> {
 }
 
 function KindIcon({ kind }: { kind: Option["kind"] }) {
-  if (kind === "indie") return <Leaf className="h-3 w-3 text-green-600" />;
+  if (kind === "indie") return <Leaf className="h-3 w-3 text-green-600 dark:text-green-400" />;
   if (kind === "chain") return <Store className="h-3 w-3 text-muted-foreground" />;
   return <Package className="h-3 w-3 text-muted-foreground" />;
 }
