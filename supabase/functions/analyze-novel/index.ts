@@ -1374,6 +1374,35 @@ Deno.serve(async (req) => {
       });
     }
 
+    // Alternate titles (2026-12-01): "La Nuit by Elie Wiesel", "Vom Kriege",
+    // "Le Petit Prince" are canon_books rows with alias_of set. Their own
+    // cache key misses, but the canonical work's map is usually built, so
+    // serve that instead of a 30-80 s Gemini generation. One indexed RPC
+    // (~15 ms), only on a miss; fails open to the normal generate path.
+    const { data: aliasRows } = await withTimeout(
+      Promise.resolve(supabase.rpc("canon_alias_analysis", { p_title: cleanTitle, p_author: cleanAuthor })),
+      { data: null, error: null } as any,
+    );
+    const aliasHit = Array.isArray(aliasRows) ? aliasRows[0] : null;
+    if (aliasHit?.analysis && isAdequate(aliasHit.analysis as Analysis)) {
+      Promise.resolve(
+        supabase
+          .from("novel_analyses")
+          .update({ hit_count: (aliasHit.hit_count ?? 0) + 1, last_accessed_at: new Date().toISOString() })
+          .eq("id", aliasHit.id),
+      ).then(() => {}).catch((e: unknown) => console.error("alias hit bump error:", e));
+      const aliasSlug = aliasHit.slug ?? (aliasHit.title ? slugify(aliasHit.title) : null);
+      const sseBody = [
+        sseFrame("status", { text: "Found in library — restoring instantly." }),
+        sseFrame("analysis", { analysis: aliasHit.analysis, cached: true, cacheKey, ...(aliasSlug ? { slug: aliasSlug } : {}) }),
+        sseFrame("done", {}),
+      ].join("");
+      console.log(JSON.stringify({ fn: "analyze-novel", outcome: "canon_alias_hit", cache_key: cacheKey, canonical: aliasHit.title }));
+      return new Response(sseBody, {
+        headers: { ...corsHeaders, "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
+      });
+    }
+
     // On a cache miss, prefetch requests fall through to generate and cache the
     // analysis — that's the whole point of the seeder. Rate-limiting below uses
     // the generous prefetch budget (120/hr) to prevent abuse.
