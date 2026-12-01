@@ -29,8 +29,9 @@ const TAG_META: Record<IdeaCardTag, { label: string; bg: string; text: string }>
   // supporting_argument: lane-4 is a dark medium-blue → needs light text
   supporting_argument:{ label: "Argument",     bg: "hsl(var(--lane-4))",              text: "hsl(var(--background))" },
   // evidence / implication: lighter lanes (60 / 56 % lightness) → dark foreground text readable
-  evidence:           { label: "Evidence",     bg: "hsl(var(--lane-7))",              text: "hsl(var(--foreground))" },
-  implication:        { label: "Implication",  bg: "hsl(var(--lane-10))",             text: "hsl(var(--foreground))" },
+  // fixed navy, not --foreground: these lanes stay light in dark mode too
+  evidence:           { label: "Evidence",     bg: "hsl(var(--lane-7))",              text: "hsl(213 67% 18%)" },
+  implication:        { label: "Implication",  bg: "hsl(var(--lane-10))",             text: "hsl(213 67% 18%)" },
   // counterpoint: destructive token already ships with a paired foreground
   counterpoint:       { label: "Counterpoint", bg: "hsl(var(--destructive))",         text: "hsl(var(--destructive-foreground))" },
 };

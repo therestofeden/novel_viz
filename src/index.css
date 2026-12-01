@@ -182,6 +182,20 @@
     --sidebar-accent-foreground: 39 39% 93%;
     --sidebar-border: 39 39% 93%;
     --sidebar-ring: 206 70% 68%;
+    /* timeline / chapter lanes: the light ramp starts at navy, which vanishes
+       on a navy page. Same hues, lifted so every lane is >= 6:1 on navy. */
+    --lane-1:  214 60% 84%;
+    --lane-2:  212 62% 80%;
+    --lane-3:  210 64% 76%;
+    --lane-4:  208 66% 72%;
+    --lane-5:  206 66% 68%;
+    --lane-6:  204 64% 66%;
+    --lane-7:  202 62% 64%;
+    --lane-8:  198 60% 62%;
+    --lane-9:  193 58% 60%;
+    --lane-10: 186 54% 58%;
+    --lane-11: 178 50% 56%;
+    --lane-12: 168 46% 54%;
   }
 }
 
