@@ -1618,13 +1618,14 @@ Deno.serve(async (req) => {
           try {
             // K7: a bare canon title gets its canonical author before metadata
             // lookup, so "1984" resolves to Orwell, not a study-guide author.
+            let metaTimer: ReturnType<typeof setTimeout> | undefined;
             const meta = await Promise.race([
               (async () => fetchBookMetadata(
                 cleanTitle,
                 cleanAuthor || (await lookupCanonAuthor(supabase, cleanTitle)) || "",
               ))(),
-              new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
-            ]);
+              new Promise<null>((resolve) => { metaTimer = setTimeout(() => resolve(null), 1500); }),
+            ]).finally(() => { if (metaTimer !== undefined) clearTimeout(metaTimer); });
             if (meta) metadataBlock = buildMetadataBlock(meta);
           } catch (e) {
             console.warn("metadata fetch failed (non-fatal):", e);

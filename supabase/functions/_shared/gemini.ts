@@ -685,8 +685,17 @@ export async function geminiFetchWithFallback(
     );
   })();
 
+  // 2026-12-01 (daily backend audit): the ceiling timer MUST be cleared once
+  // `work` settles. It used to be left pending, which is NOT harmless in
+  // production: a pending timer keeps the edge worker alive, so every
+  // request that finished early (success OR a fast quota_exhausted 429)
+  // pinned its worker for the full maxTotalMs, then logged a FALSE
+  // "hard_ceiling_exceeded" and was reaped by the platform as 546
+  // WORKER_LIMIT. Seen 2026-11-30 17:30:32 -> 17:32:01 -> 17:32:59 (546,
+  // 131,759 ms) and 11:59:53 -> 12:01:23 -> 12:02:21 (546, 122,007 ms).
+  let ceilingTimer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<Response>((resolve) => {
-    setTimeout(() => {
+    ceilingTimer = setTimeout(() => {
       console.error(JSON.stringify({ fn: "geminiFetch", error: "hard_ceiling_exceeded", max_total_ms: maxTotalMs }));
       const hardCeilingReason: GeminiFailureReason = "hard_ceiling";
       resolve(new Response(
@@ -696,5 +705,11 @@ export async function geminiFetchWithFallback(
     }, maxTotalMs);
   });
 
-  return Promise.race([work, timeout]);
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    // When the ceiling wins, `work` deliberately keeps running in the
+    // background (it still records circuit outcomes); only the timer is ours.
+    if (ceilingTimer !== undefined) clearTimeout(ceilingTimer);
+  }
 }

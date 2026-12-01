@@ -29,12 +29,12 @@
 // reason unrelated to test correctness: attemptFallbackPass calls
 // `AbortSignal.timeout(GEMINI_TIMEOUT_MS)` (30s) as a fetch option on every
 // attempt, and geminiFetchWithFallback races its work against its own
-// `setTimeout(..., maxTotalMs)` hard-ceiling timer (default 90s) -- neither
-// timer is ever explicitly cleared once the real work resolves first (fine
-// in production, where the isolate recycles; not fine for Deno's leaked-timer
-// test sanitizer, which would otherwise fail every test in this file for a
-// timer that correctly never fires). Real network I/O is never used, so this
-// is a matter of un-fired background timers, not a suppressed real leak.
+// `setTimeout(..., maxTotalMs)` hard-ceiling timer (default 90s). The
+// AbortSignal timer is still never cleared on early resolve. The ceiling
+// timer IS cleared since 2026-12-01 -- leaving it pending was NOT fine in
+// production (it pinned the worker for 90s, fired a false
+// hard_ceiling_exceeded and ended in a 546); the two "hard ceiling" tests at
+// the bottom of this file guard that. Real network I/O is never used.
 //
 // Run: deno test --no-check --allow-net --allow-env supabase/functions/_shared/
 import { assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
@@ -281,4 +281,48 @@ Deno.test("geminiFetchWithFallback - capacity failure on model 1, success on mod
   assertEquals(fetchCalls.length, 2);
   assertEquals(calls.filter((c) => c.fn === "gemini_circuit_record_fail").length, 1);
   assertEquals(calls.filter((c) => c.fn === "gemini_circuit_record_success").length, 1);
+});
+
+// ---------- Hard ceiling timer (2026-12-01) ----------
+// A request that resolves before maxTotalMs must cancel the ceiling timer:
+// a pending timer kept production workers alive for the full 90s, logged a
+// false "hard_ceiling_exceeded" and ended as 546 WORKER_LIMIT.
+async function captureConsoleError(fn: () => Promise<void>): Promise<string[]> {
+  const logged: string[] = [];
+  const orig = console.error;
+  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
+  try { await fn(); } finally { console.error = orig; }
+  return logged;
+}
+
+Deno.test("geminiFetchWithFallback - hard ceiling: early success clears the timer (no false hard_ceiling_exceeded later)", TEST_OPTS, async () => {
+  const { admin } = makeMockAdmin(defaultRpcResults());
+  mockFetchSequence([okResponse()]);
+  const logged = await captureConsoleError(async () => {
+    const res = await geminiFetchWithFallback(admin, "key", {}, CHAIN, true, 60);
+    assertEquals(res.status, 200);
+    await new Promise((r) => setTimeout(r, 150)); // well past the 60ms ceiling
+  });
+  assertEquals(logged.some((l) => l.includes("hard_ceiling_exceeded")), false);
+});
+
+Deno.test("geminiFetchWithFallback - hard ceiling: early quota_exhausted clears the timer too (the 2026-11-30 546s)", TEST_OPTS, async () => {
+  const { admin } = makeMockAdmin(defaultRpcResults());
+  mockFetchSequence([errResponse(429, '{"error":{"message":"Your project has exceeded its monthly spending cap.","status":"RESOURCE_EXHAUSTED"}}')]);
+  const logged = await captureConsoleError(async () => {
+    const res = await geminiFetchWithFallback(admin, "key", {}, CHAIN, true, 60);
+    assertEquals(res.headers.get(GEMINI_FAILURE_REASON_HEADER), "quota_exhausted" as GeminiFailureReason);
+    await new Promise((r) => setTimeout(r, 150));
+  });
+  assertEquals(logged.some((l) => l.includes("hard_ceiling_exceeded")), false);
+});
+
+Deno.test("geminiFetchWithFallback - hard ceiling: a hung upstream still gets a clean 503 hard_ceiling at maxTotalMs", TEST_OPTS, async () => {
+  const { admin } = makeMockAdmin(defaultRpcResults());
+  globalThis.fetch = (() => new Promise<Response>(() => {})) as typeof fetch; // never resolves
+  const t0 = Date.now();
+  const res = await geminiFetchWithFallback(admin, "key", {}, CHAIN, true, 80);
+  assertEquals(res.status, 503);
+  assertEquals(res.headers.get(GEMINI_FAILURE_REASON_HEADER), "hard_ceiling" as GeminiFailureReason);
+  assertEquals(Date.now() - t0 < 1000, true);
 });
