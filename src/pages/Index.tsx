@@ -69,6 +69,7 @@ import { DnaTraits } from "@/components/DnaTraits";
 import { GlyphWall } from "@/components/GlyphWall";
 import { HomeLibrary, type ContinueBookView, type LibraryBook } from "@/components/HomeLibrary";
 import { glyphSource } from "@/lib/dna-glyph";
+import { GLYPH_SELECT } from "@/lib/shelf3d";
 import { CoverPlate } from "@/components/CoverPlate";
 import { fetchCoverUrl } from "@/lib/covers";
 import { GeminiKeyDialog } from "@/components/GeminiKeyDialog";
@@ -898,22 +899,29 @@ const Index = () => {
       const wantKeys = [...new Set([...finishedRows.map((r) => r.cache_key), reading?.cache_key].filter(Boolean))] as string[];
       const byKey = new Map<string, { slug: string | null; glyph: NovelAnalysis; fiction: boolean }>();
       if (wantKeys.length > 0) {
+        // 2026-12-01: JSON-path select (book type + DNA only). The home shelf
+        // now shows every finished book, and the full analysis payloads
+        // (characters, events, chapters) were never needed to draw a glyph.
         const { data: analysisRows } = await supabase
           .from("novel_analyses")
-          .select("cache_key, slug, analysis")
+          .select(GLYPH_SELECT)
           .in("cache_key", wantKeys);
         if (cancelled) return;
-        for (const row of analysisRows ?? []) {
-          const parsed = normalizeAnalysis(row.analysis as Record<string, unknown>);
-          const fiction = isFiction(parsed);
+        for (const row of (analysisRows ?? []) as unknown as Array<{
+          cache_key: string;
+          slug: string | null;
+          kind: string | null;
+          dna: { axes?: Array<{ id: string; score: unknown }> } | null;
+        }>) {
+          // legacy rows without a bookType are fiction (same rule as normalizeAnalysis)
+          const fiction = row.kind !== "nonfiction";
+          const axes = (row.dna?.axes ?? [])
+            .filter((a) => a && typeof a.id === "string" && typeof a.score === "number")
+            .map((a) => ({ id: a.id, score: a.score as number }));
           byKey.set(row.cache_key, {
             slug: row.slug ?? null,
             fiction,
-            glyph: glyphSource(
-              parsed.title ?? "",
-              fiction ? "fiction" : "nonfiction",
-              parsed.dna?.axes?.map((a) => ({ id: a.id, score: a.score })),
-            ),
+            glyph: glyphSource("", fiction ? "fiction" : "nonfiction", axes),
           });
         }
       }
@@ -944,7 +952,6 @@ const Index = () => {
           fiction: hit?.fiction ?? false,
           glyph: hit ? glyphSource(r.title, hit.fiction ? "fiction" : "nonfiction", hit.glyph.dna?.axes) : null,
         });
-        if (books.length >= 24) break;
       }
       setLibraryProfile({ finishedThisYear, books });
 

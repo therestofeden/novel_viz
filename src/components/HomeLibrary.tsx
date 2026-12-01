@@ -1,10 +1,12 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { GlyphPlate } from "@/components/GlyphPlate";
+import { Shelf3D, ShelfReadingRoom } from "@/components/Shelf3D";
 import { LibraryPortrait } from "@/components/LibraryPortrait";
 import { petalPath, readingShape, type ReadingShape } from "@/lib/dna-glyph";
 import { DNA_AXIS_IDS, type NovelAnalysis } from "@/lib/novel-types";
+import type { Shelf3DBook } from "@/lib/shelf3d";
 
 /** A finished book with just enough analysis to draw its glyph. */
 export interface LibraryBook {
@@ -54,7 +56,7 @@ function Stat({ value, label, to }: { value: ReactNode; label: string; to?: stri
 /**
  * The signed-in home, from the approved "your library" canvas: a greeting,
  * the book in hand, three numbers, the reader's reading shape, and the shelf
- * of finished books drawn as glyph plates. Presentational; Index owns the
+ * of finished books as a 3D shelf (2026-12-01, replaced the plate grid). Presentational; Index owns the
  * data (all of it plain reads of the reader's own rows, never a live model
  * call) and the search form, which arrives as a slot.
  */
@@ -89,6 +91,21 @@ export function HomeLibrary({
   });
   const shape: ReadingShape | null = readingShape(scores);
   const outlines = scores.map((s) => petalPath(s.scores));
+  // Finished books arrive newest-finished first; that order is "Recently finished".
+  const byKey = useMemo(() => new Map(books.map((b) => [`${b.cacheKey}|${b.title}`, b])), [books]);
+  const shelfBooks = useMemo<Shelf3DBook[]>(
+    () =>
+      books.map((b, i) => ({
+        key: `${b.cacheKey}|${b.title}`,
+        title: b.title,
+        author: b.author,
+        status: "finished",
+        rating: b.rating,
+        glyph: b.glyph,
+        recency: -i,
+      })),
+    [books],
+  );
 
   return (
     <div className="flex flex-col gap-10 md:gap-11">
@@ -177,35 +194,37 @@ export function HomeLibrary({
           <h2 className="font-serif text-[2rem] font-normal leading-tight">Finished</h2>
           <Link to="/shelf" className="text-sm text-primary underline">Your whole library</Link>
         </div>
-        {books.length === 0 ? (
-          <p className="max-w-prose font-serif text-lg text-foreground/80">
-            Mark a book finished on its page and it lands here, drawn as its own shape.
-          </p>
-        ) : (
-          <ul className="grid grid-cols-3 gap-3.5 sm:grid-cols-4 md:grid-cols-[repeat(auto-fill,minmax(118px,1fr))]">
-            {books.map((b) => (
-              <li key={b.cacheKey + b.title}>
-                <button
-                  type="button"
-                  onClick={() => onOpen(b)}
-                  className="group flex w-full flex-col gap-2 text-left"
-                  aria-label={`${b.title}${b.rating !== null ? `, rated ${b.rating} out of 10` : ""}`}
-                >
-                  <span className="block aspect-[2/3] w-full border border-foreground group-hover:-translate-y-0.5 transition-transform">
-                    {b.glyph ? (
-                      <GlyphPlate analysis={b.glyph} titleClassName="text-[13px]" />
-                    ) : (
-                      <span className="flex h-full w-full flex-col justify-end bg-foreground p-2 font-serif text-sm italic leading-tight text-background">
-                        {b.title}
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-[13px] text-foreground/80">{b.rating !== null ? `${b.rating} / 10` : " "}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <Shelf3D
+          books={shelfBooks}
+          label="Your finished books"
+          recentLabel="Recently finished"
+          onOpen={(b) => {
+            const lb = byKey.get(b.key);
+            if (lb) onOpen(lb);
+          }}
+          renderDetail={(b) => (
+            <ShelfReadingRoom
+              book={b}
+              eyebrow={`Finished${b.rating !== null ? ` · rated ${b.rating}/10` : ""}`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  const lb = byKey.get(b.key);
+                  if (lb) onOpen(lb);
+                }}
+                className="inline-flex h-11 items-center bg-foreground px-5 text-[15px] font-medium text-background hover:bg-foreground/90"
+              >
+                Open book page
+              </button>
+            </ShelfReadingRoom>
+          )}
+          empty={
+            <p className="max-w-prose font-serif text-lg text-foreground/80">
+              Mark a book finished on its page and it lands here, drawn as its own shape.
+            </p>
+          }
+        />
       </section>
     </div>
   );

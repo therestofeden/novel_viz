@@ -1,0 +1,172 @@
+/* <Shelf3D>: the 3D bookshelf (2026-12-01). Plain CSS 3D, no WebGL.
+   Each .nvs-book is a box of three faces sitting with its spine at z=0 so
+   it lines up with the flat shelf board; the open book turns 90deg to show
+   its cover. Transforms are written per frame by Shelf3D.tsx. */
+
+.nvs-stage {
+  position: relative;
+  height: var(--nvs-stage-h, 366px);
+  margin-top: 0.75rem;
+  perspective: 2000px;
+  perspective-origin: 50% 22%;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
+}
+.nvs-stage.nvs-drag { cursor: grabbing; }
+.nvs-stage:focus-visible { outline: 2px solid hsl(var(--foreground)); outline-offset: 2px; }
+
+.nvs-world { position: absolute; inset: 0; transform-style: preserve-3d; }
+
+.nvs-plank {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--nvs-plank, 18px);
+  background: hsl(var(--foreground) / 0.08);
+  border-top: 1px solid hsl(var(--foreground));
+}
+
+.nvs-book {
+  position: absolute;
+  left: 0;
+  bottom: var(--nvs-plank, 18px);
+  transform-style: preserve-3d;
+  will-change: transform;
+  /* before the first paint, park books off-stage instead of stacked at 0 */
+  transform: translate3d(-9999px, 0, 0);
+}
+
+.nvs-face {
+  position: absolute;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.nvs-face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #000;
+  pointer-events: none;
+}
+
+/* spine: faces the reader */
+.nvs-spine {
+  inset: 0;
+  transform: translateZ(calc(var(--nvs-d) / 2));
+  background: var(--nvs-ink);
+  color: var(--nvs-on);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 0 9px;
+  border-radius: 2px 2px 0 0;
+  overflow: visible;
+}
+.nvs-spine::after { opacity: var(--nvs-s1, 0); border-radius: inherit; }
+.nvs-spine .nvs-mark { flex: none; width: calc(var(--nvs-w) - 12px); height: calc(var(--nvs-w) - 12px); }
+.nvs-spine-title {
+  flex: 1;
+  min-height: 0;
+  writing-mode: vertical-rl;
+  font-size: var(--nvs-fs, 13px);
+  font-weight: 500;
+  line-height: 1.08;
+  padding: 8px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nvs-spine-author {
+  writing-mode: vertical-rl;
+  font-size: 9px;
+  opacity: 0.78;
+  white-space: nowrap;
+  max-height: 34%;
+  overflow: hidden;
+}
+.nvs-spine-rating {
+  flex: none;
+  margin-top: 6px;
+  width: 18px;
+  height: 18px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+/* "reading" bookmark sticking out of the top */
+.nvs-ribbon {
+  position: absolute;
+  top: -14px;
+  right: 22%;
+  width: 9px;
+  height: 20px;
+  background: hsl(var(--foreground));
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
+}
+
+/* front cover: the right-hand side of the box */
+.nvs-cover {
+  top: 0;
+  height: 100%;
+  width: var(--nvs-d);
+  left: calc((var(--nvs-w) - var(--nvs-d)) / 2);
+  transform: rotateY(90deg) translateZ(calc(var(--nvs-w) / 2));
+  background: var(--nvs-ink);
+  color: var(--nvs-on);
+  display: flex;
+  flex-direction: column;
+  border-radius: 0 3px 3px 0;
+}
+.nvs-cover::after { opacity: var(--nvs-s2, 0.35); }
+.nvs-cover::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border: 1px solid currentColor;
+  opacity: 0.28;
+  pointer-events: none;
+}
+.nvs-cover-kicker { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: 0.06em; opacity: 0.8; }
+.nvs-cover-glyph { width: 62%; height: auto; margin: auto; }
+.nvs-cover-initial { margin: auto; font-size: 64px; font-style: italic; line-height: 1; }
+.nvs-cover-title { margin: 0; font-weight: 500; line-height: 1.08; text-wrap: balance; }
+.nvs-cover-author { font-size: 12px; margin-top: 4px; opacity: 0.85; }
+
+/* top: page edges, visible from just above */
+.nvs-top {
+  left: 0;
+  width: var(--nvs-w);
+  height: var(--nvs-d);
+  top: calc((100% - var(--nvs-d)) / 2);
+  transform: rotateX(90deg) translateZ(calc(var(--nvs-h) / 2));
+  background: repeating-linear-gradient(90deg, #fbf8f2 0 2px, #e9e1d2 2px 3px);
+}
+.nvs-top::after { opacity: 0; }
+
+/* empty slots after a short shelf */
+.nvs-ghost {
+  position: absolute;
+  left: 0;
+  bottom: var(--nvs-plank, 18px);
+  border: 1.5px dashed hsl(var(--foreground) / 0.3);
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translate3d(-9999px, 0, 0);
+}
+.nvs-ghost span { writing-mode: vertical-rl; font-size: 12px; color: hsl(var(--muted-foreground)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .nvs-book { will-change: auto; }
+}

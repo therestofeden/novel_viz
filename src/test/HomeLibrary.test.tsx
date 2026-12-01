@@ -69,11 +69,27 @@ describe("<HomeLibrary>", () => {
     expect(screen.getByRole("img", { name: /appears here once you have finished/ })).toBeTruthy();
   });
 
-  it("lists finished books with ratings, and opens one by slug", () => {
+  it("puts finished books on the 3D shelf and opens the centred one by slug", () => {
     const onOpen = view();
-    expect(screen.getByText("10 / 10")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Beloved, rated 10 out of 10/ }));
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ title: "Beloved", slug: "beloved" }));
+    // newest finished first: Stoner is in the middle of the shelf
+    expect(screen.getByText("Finished · rated 9/10")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 3, name: "Stoner" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open book page" }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ title: "Stoner", slug: "stoner" }));
+  });
+
+  it("moves along the shelf with the arrow buttons", async () => {
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Next book" }));
+    expect(await screen.findByRole("heading", { level: 3, name: "Beloved" }, { timeout: 2000 })).toBeTruthy();
+  });
+
+  it("offers recently finished, author and shape arrangements", () => {
+    view();
+    const group = screen.getByRole("group", { name: "Arrange by" });
+    expect(group.textContent).toContain("Recently finished");
+    expect(group.textContent).toContain("Author");
+    expect(group.textContent).toContain("Shape");
   });
 
   it("handles a brand-new reader: nothing in progress, nothing finished", () => {

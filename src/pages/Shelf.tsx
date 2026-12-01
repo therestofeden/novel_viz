@@ -8,7 +8,6 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useMembership } from "@/hooks/useMembership";
-import { cn } from "@/lib/utils";
 import Constellation from "@/components/Constellation";
 import { RatingControl } from "@/components/RatingControl";
 import { MustReadBadge } from "@/components/MustReadBadge";
@@ -19,6 +18,10 @@ import { RatingDistributionSkeleton } from "@/components/RatingDistributionSkele
 // it must not gate the shelf list from painting.
 const RatingDistribution = lazy(() => import("@/components/RatingDistribution"));
 import { STATUS_WORD } from "@/components/ShelfChip";
+import { Shelf3D, ShelfReadingRoom } from "@/components/Shelf3D";
+import { glyphSource } from "@/lib/dna-glyph";
+import type { NovelAnalysis } from "@/lib/novel-types";
+import { GLYPH_SELECT, shelfToggleClass, type Shelf3DBook } from "@/lib/shelf3d";
 
 type ReadingStatus = "want" | "reading" | "finished";
 
@@ -49,6 +52,9 @@ const Shelf = () => {
   // home" and re-ran a fresh lookup instead of opening the already-cached
   // analysis directly).
   const [slugByCacheKey, setSlugByCacheKey] = useState<Map<string, string>>(new Map());
+  // cache_key -> glyph-only analysis, for the 3D shelf's spines and covers.
+  const [glyphByCacheKey, setGlyphByCacheKey] = useState<Map<string, NovelAnalysis>>(new Map());
+  const [filter, setFilter] = useState<"all" | ReadingStatus>("all");
 
   useEffect(() => {
     if (!loading && !session) navigate("/auth?next=/shelf", { replace: true });
@@ -96,15 +102,26 @@ const Shelf = () => {
     (async () => {
       const { data } = await supabase
         .from("novel_analyses")
-        .select("cache_key, slug")
+        .select(GLYPH_SELECT)
         .in("cache_key", books.map((b) => b.cache_key))
         .eq("is_validated", true);
       if (cancelled || !data) return;
       const m = new Map<string, string>();
-      for (const row of data) {
+      const g = new Map<string, NovelAnalysis>();
+      for (const row of data as unknown as Array<{
+        cache_key: string;
+        slug: string | null;
+        kind: string | null;
+        dna: { axes?: Array<{ id: string; score: unknown }> } | null;
+      }>) {
         if (row.slug) m.set(row.cache_key, row.slug);
+        const axes = (row.dna?.axes ?? [])
+          .filter((a) => a && typeof a.id === "string" && typeof a.score === "number")
+          .map((a) => ({ id: a.id, score: a.score as number }));
+        if (axes.length) g.set(row.cache_key, glyphSource("", row.kind === "nonfiction" ? "nonfiction" : "fiction", axes));
       }
       setSlugByCacheKey(m);
+      setGlyphByCacheKey(g);
     })();
     return () => {
       cancelled = true;
@@ -220,6 +237,32 @@ const Shelf = () => {
     }
   };
 
+  // The 3D shelf (2026-12-01) replaced "The list". Recency = when it was added.
+  const byId = useMemo(() => new Map(books.map((b) => [b.id, b])), [books]);
+  const shelfBooks = useMemo<Shelf3DBook[]>(
+    () =>
+      books
+        .filter((b) => filter === "all" || b.status === filter)
+        .map((b) => ({
+          key: b.id,
+          title: b.title,
+          author: b.author && b.author !== "Unknown" ? b.author : "",
+          status: b.status,
+          rating: b.rating,
+          glyph: glyphByCacheKey.get(b.cache_key) ?? null,
+          recency: Date.parse(b.added_at) || 0,
+        })),
+    [books, filter, glyphByCacheKey],
+  );
+  const statusCount = (s: "all" | ReadingStatus) => (s === "all" ? books.length : books.filter((b) => b.status === s).length);
+  const NEXT_ACTION: Record<ReadingStatus, string> = {
+    want: "Start reading",
+    reading: "Mark as read",
+    finished: "Move to want to read",
+  };
+  const fmtDate = (iso: string, withDay: boolean) =>
+    new Date(iso).toLocaleDateString(undefined, withDay ? { month: "short", day: "numeric" } : { month: "short", year: "numeric" });
+
   if (loading || !session) {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -332,6 +375,82 @@ const Shelf = () => {
             </div>
           ) : (
             <>
+              <Shelf3D
+                className="mt-12"
+                books={shelfBooks}
+                label="Your library"
+                onOpen={(sb) => {
+                  const b = byId.get(sb.key);
+                  if (b) openBook(b.cache_key, b.title);
+                }}
+                toolbar={(["all", "reading", "want", "finished"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    aria-pressed={filter === f}
+                    onClick={() => setFilter(f)}
+                    className={shelfToggleClass(filter === f)}
+                  >
+                    {f === "all" ? "All" : STATUS_WORD[f]}
+                    <span className="tabular-nums opacity-60">{statusCount(f)}</span>
+                  </button>
+                ))}
+                empty={
+                  <p className="border border-dashed border-foreground/30 p-6 font-serif text-lg text-foreground/80">
+                    No books marked “{filter === "all" ? "" : STATUS_WORD[filter]}” yet.
+                  </p>
+                }
+                renderDetail={(sb) => {
+                  const b = byId.get(sb.key);
+                  if (!b) return null;
+                  const when =
+                    b.status === "finished" && b.finished_at
+                      ? ` · ${fmtDate(b.finished_at, false)}`
+                      : b.status === "reading" && b.started_at
+                        ? ` · since ${fmtDate(b.started_at, true)}`
+                        : "";
+                  return (
+                    <ShelfReadingRoom
+                      book={sb}
+                      eyebrow={`${STATUS_WORD[b.status]}${when}`}
+                      badges={
+                        <>
+                          <MustReadBadge title={b.title} author={b.author} />
+                          <ClassicBadge title={b.title} author={b.author} />
+                        </>
+                      }
+                    >
+                      <Link
+                        to={
+                          slugByCacheKey.get(b.cache_key)
+                            ? `/book/${slugByCacheKey.get(b.cache_key)}`
+                            : `/?book=${encodeURIComponent(b.title)}`
+                        }
+                        className="inline-flex h-11 items-center bg-foreground px-5 text-[15px] font-medium text-background hover:bg-foreground/90"
+                      >
+                        Open book page
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => cycleStatus(b)}
+                        className="inline-flex h-11 items-center border border-foreground px-4 text-[15px] hover:bg-foreground/[0.05]"
+                      >
+                        {NEXT_ACTION[b.status]}
+                      </button>
+                      {b.status === "finished" && <RatingControl value={b.rating} onChange={(r) => setRating(b, r)} />}
+                      <button
+                        type="button"
+                        onClick={() => removeBook(b.id)}
+                        className="ml-auto inline-flex h-11 items-center gap-1.5 px-2 text-sm text-foreground/60 hover:text-destructive"
+                        aria-label={`Remove ${b.title} from your shelf`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </button>
+                    </ShelfReadingRoom>
+                  );
+                }}
+              />
+
               <div className="mt-12">
                 <div className="ink-border border-b-0 flex items-center justify-between bg-card px-4 py-2.5">
                   <div className="meta text-muted-foreground">
@@ -362,93 +481,6 @@ const Shelf = () => {
                 </Suspense>
               )}
 
-              <div className="meta mt-12 mb-4 flex items-center gap-3 text-muted-foreground">
-                <span className="inline-block h-2 w-2 bg-foreground" />
-                The list
-                <span className="inline-block h-px w-12 bg-foreground/40" />
-                {books.length} {books.length === 1 ? "title" : "titles"}
-              </div>
-              <div className="ink-border">
-              {books.map((b, i) => (
-                <div
-                  key={b.id}
-                  className={cn(
-                    "group grid grid-cols-12 items-baseline gap-4 px-4 py-2.5 transition-colors hover:bg-foreground/10",
-                    i > 0 && "border-t border-foreground/30",
-                  )}
-                >
-                  <div className="meta col-span-2 md:col-span-1 text-muted-foreground">
-                    {String(i + 1).padStart(2, "0")}
-                  </div>
-                  <div className="col-span-10 md:col-span-7">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-serif text-lg italic">{b.title}</span>
-                      <MustReadBadge title={b.title} author={b.author} />
-                      <ClassicBadge title={b.title} author={b.author} />
-                    </div>
-                    <div className="meta mt-1 flex flex-wrap items-center gap-2 text-muted-foreground">
-                      <span>{b.author && b.author !== "Unknown" ? b.author : "—"}</span>
-                      <span className="text-foreground/30">·</span>
-                      <button
-                        onClick={(e) => { e.preventDefault(); cycleStatus(b); }}
-                        className={cn(
-                          "inline-flex items-center gap-1 transition-colors hover:text-foreground",
-                          b.status === "finished" && "text-primary",
-                          b.status === "reading" && "text-accent",
-                          b.status === "want" && "text-foreground/60",
-                        )}
-                        title="Click to cycle status"
-                      >
-                        <span
-                          className={cn(
-                            "inline-block h-1.5 w-1.5 rounded-full",
-                            b.status === "finished" && "bg-primary",
-                            b.status === "reading" && "bg-accent",
-                            b.status === "want" && "bg-foreground/40",
-                          )}
-                        />
-                        {STATUS_WORD[b.status]}
-                      </button>
-                      {b.status === "finished" && b.finished_at && (
-                        <span className="text-foreground/40">
-                          {new Date(b.finished_at).toLocaleDateString(undefined, { month: "short", year: "numeric" })}
-                        </span>
-                      )}
-                      {b.status === "reading" && b.started_at && (
-                        <span className="text-foreground/40">
-                          since {new Date(b.started_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                        </span>
-                      )}
-                      {b.status === "finished" && (
-                        <RatingControl
-                          value={b.rating}
-                          onChange={(r) => setRating(b, r)}
-                        />
-                      )}
-                    </div>
-                  </div>
-                  <div className="col-span-12 flex items-center justify-end gap-4 md:col-span-4">
-                    <Link
-                      to={
-                        slugByCacheKey.get(b.cache_key)
-                          ? `/book/${slugByCacheKey.get(b.cache_key)}`
-                          : `/?book=${encodeURIComponent(b.title)}`
-                      }
-                      className="meta text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground"
-                    >
-                      Open
-                    </Link>
-                    <button
-                      onClick={() => removeBook(b.id)}
-                      className="meta inline-flex items-center gap-1 text-foreground/50 transition-colors hover:text-destructive"
-                      aria-label="Remove from shelf"
-                    >
-                      <Trash2 className="h-3 w-3" /> Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-              </div>
             </>
           )}
         </div>
