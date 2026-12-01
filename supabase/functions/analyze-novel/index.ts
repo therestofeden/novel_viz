@@ -1160,6 +1160,11 @@ async function hashIp(ip: string, salt: string): Promise<string> {
 
 
 // Budgets — tuned to be invisible to any real reader, lethal to scripted abuse.
+// Prefetch (warmer) spend ceilings, in estimated USD from gemini_daily_spend.
+// Raise both after raising the AI Studio monthly spend cap.
+const PREFETCH_DAILY_BUDGET_USD = Number(Deno.env.get("PREFETCH_DAILY_BUDGET_USD") ?? "2.50");
+const PREFETCH_MONTHLY_BUDGET_USD = Number(Deno.env.get("PREFETCH_MONTHLY_BUDGET_USD") ?? "6.00");
+
 const LIMITS = {
   // Real (paid) analyses
   realPerHour: 30,
@@ -1401,6 +1406,28 @@ Deno.serve(async (req) => {
       return new Response(sseBody, {
         headers: { ...corsHeaders, "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
       });
+    }
+
+    // Prefetch spend guard (2026-12-01). Warmer/hover prefetches that would
+    // generate stop once today's or this month's estimated Gemini spend passes
+    // the prefetch budgets, so the AI Studio monthly cap is never exhausted by
+    // pre-building (it was on 2026-11-30, failing every uncached book for
+    // readers). Reader-initiated analyses never hit this branch. Fails open.
+    if (isPrefetch && !userGeminiKey) {
+      const { data: spendRows } = await withTimeout(
+        Promise.resolve(supabase.rpc("gemini_spend_summary")),
+        { data: null, error: null } as any,
+      );
+      const spend = Array.isArray(spendRows) ? spendRows[0] : null;
+      const today = Number(spend?.today_usd ?? 0);
+      const month = Number(spend?.month_usd ?? 0);
+      if (today >= PREFETCH_DAILY_BUDGET_USD || month >= PREFETCH_MONTHLY_BUDGET_USD) {
+        console.log(JSON.stringify({ fn: "analyze-novel", outcome: "prefetch_budget_skip", today, month }));
+        return new Response(
+          JSON.stringify({ error: "Prefetch budget reached; open the book to generate it.", code: "prefetch_budget" }),
+          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
     }
 
     // On a cache miss, prefetch requests fall through to generate and cache the
