@@ -408,6 +408,48 @@ async function accountAlertClear(admin: SupabaseClient): Promise<void> {
   }
 }
 
+// 2026-12-02 (daily backend audit): per-isolate account cooldown.
+// quota_exhausted and auth_error are ACCOUNT-level, non-transient failures
+// (see accountAlertRecord above). During the 2026-11-30 monthly-spend-cap
+// outage (11:52 UTC -> month rollover) every server-key request still paid
+// 2 DB reads + 1 guaranteed-429 Gemini round trip + 2 awaited DB writes
+// before failing. Once one call in this isolate sees either failure, further
+// server-key calls fail fast with the same status/reason/body for
+// ACCOUNT_COOLDOWN_MS, with zero network or DB I/O. Expiry is time-based,
+// never success-based: after the cooldown one request probes Gemini again,
+// so recovery (cap raised, month rolls over, key rotated) costs at most one
+// cooldown window per warm isolate. BYOK calls are never affected, and the
+// shared account alert / circuit rows are still written by the probing
+// request, so /health keeps reporting the incident.
+const ACCOUNT_COOLDOWN_MS = Number(Deno.env.get("GEMINI_ACCOUNT_COOLDOWN_MS") ?? "60000");
+let accountCooldown:
+  | { reason: "quota_exhausted" | "auth_error"; status: number; body: string; until: number }
+  | null = null;
+
+function setAccountCooldown(reason: "quota_exhausted" | "auth_error", status: number, body: string): void {
+  if (!(ACCOUNT_COOLDOWN_MS > 0)) return;
+  accountCooldown = { reason, status, body, until: Date.now() + ACCOUNT_COOLDOWN_MS };
+}
+
+function activeAccountCooldown(): Response | null {
+  const c = accountCooldown;
+  if (!c) return null;
+  if (Date.now() >= c.until) {
+    accountCooldown = null;
+    return null;
+  }
+  console.log(JSON.stringify({ circuit: "account_cooldown_short_circuit", reason: c.reason, remaining_ms: c.until - Date.now() }));
+  return new Response(c.body || JSON.stringify({ error: `Gemini account unavailable (${c.reason})` }), {
+    status: c.status,
+    headers: { "Content-Type": "application/json", [GEMINI_FAILURE_REASON_HEADER]: c.reason },
+  });
+}
+
+/** Test-only: clear the per-isolate account cooldown between test cases. */
+export function _resetGeminiAccountCooldownForTests(): void {
+  accountCooldown = null;
+}
+
 async function attemptFallbackPass(
   admin: SupabaseClient,
   apiKey: string,
@@ -474,6 +516,7 @@ async function attemptFallbackPass(
         // Only recorded for server-key calls — a BYOK user's usage is billed
         // to their own Google account, not ours, so it must not count toward
         // our own gemini_daily_spend/DAILY_BUDGET_USD ceiling.
+        accountCooldown = null;
         accountAlertClear(admin).catch(() => {});
         try {
           const usage = (await r.clone().json())?.usage;
@@ -506,6 +549,7 @@ async function attemptFallbackPass(
       // still correct to stop the chain early for that one BYOK request,
       // since all 3 models share the same BYOK project quota too.
       if (isServerKey) {
+        setAccountCooldown("quota_exhausted", r.status, errBody);
         await circuitRecordFail(admin, model, r.status, errBody);
         await accountAlertRecord(admin, "quota_exhausted", r.status, errBody);
       }
@@ -521,6 +565,7 @@ async function attemptFallbackPass(
       // exists now (Sept-2026 Standard-key deprecation).
       console.error(JSON.stringify({ fn: "geminiFetch", alert: "GEMINI_AUTH_ERROR", detail: "server API key rejected — likely invalid/revoked/wrong key type, needs a human to rotate it in Supabase secrets", model, status: r.status, isServerKey }));
       if (isServerKey) {
+        setAccountCooldown("auth_error", r.status, errBody);
         await circuitRecordFail(admin, model, r.status, errBody);
         await accountAlertRecord(admin, "auth_error", r.status, errBody);
       }
@@ -601,6 +646,13 @@ export async function geminiFetchWithFallback(
   isServerKey: boolean = true,
   maxTotalMs: number = MAX_TOTAL_MS,
 ): Promise<Response> {
+  // Account cooldown (see ACCOUNT_COOLDOWN_MS): answer before any DB or
+  // network I/O and before arming the hard-ceiling timer. Server key only.
+  if (isServerKey) {
+    const cooled = activeAccountCooldown();
+    if (cooled) return cooled;
+  }
+
   const work = (async (): Promise<Response> => {
     // 2026-09-29 (daily-viz-feat): fire the first fallback model's circuit
     // check concurrently with the daily-budget RPC below, instead of only

@@ -39,6 +39,7 @@
 // Run: deno test --no-check --allow-net --allow-env supabase/functions/_shared/
 import { assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
+  _resetGeminiAccountCooldownForTests,
   geminiFetchWithFallback,
   GEMINI_FAILURE_REASON_HEADER,
   MODEL_FALLBACKS,
@@ -64,6 +65,10 @@ interface RpcCall {
 function makeMockAdmin(
   rpcResults: Record<string, { data?: unknown; error?: { message: string } | null }>,
 ): { admin: SupabaseClient; calls: RpcCall[] } {
+  // Every test builds a fresh mock admin, so this is the one place that
+  // guarantees the per-isolate account cooldown (gemini.ts, 2026-12-02)
+  // never leaks from one test case into the next.
+  _resetGeminiAccountCooldownForTests();
   const calls: RpcCall[] = [];
   const admin = {
     rpc(fn: string, params: Record<string, unknown> = {}) {
@@ -325,4 +330,70 @@ Deno.test("geminiFetchWithFallback - hard ceiling: a hung upstream still gets a 
   assertEquals(res.status, 503);
   assertEquals(res.headers.get(GEMINI_FAILURE_REASON_HEADER), "hard_ceiling" as GeminiFailureReason);
   assertEquals(Date.now() - t0 < 1000, true);
+});
+
+// ---------- Account cooldown (2026-12-02) ----------
+const QUOTA_BODY = '{"error":{"message":"Your project has exceeded its monthly spending cap. RESOURCE_EXHAUSTED"}}';
+
+Deno.test("geminiFetchWithFallback - account cooldown: after a server-key quota_exhausted, the next server-key call fails fast with no fetch and no DB I/O", TEST_OPTS, async () => {
+  const { admin, calls } = makeMockAdmin(defaultRpcResults());
+  const { calls: fetchCalls } = mockFetchSequence([errResponse(429, QUOTA_BODY), okResponse()]);
+
+  const first = await geminiFetchWithFallback(admin, "key", {}, CHAIN, true);
+  assertEquals(first.headers.get(GEMINI_FAILURE_REASON_HEADER), "quota_exhausted");
+  const fetchesAfterFirst = fetchCalls.length;
+  const rpcsAfterFirst = calls.length;
+
+  const second = await geminiFetchWithFallback(admin, "key", {}, CHAIN, true);
+  assertEquals(second.status, 429);
+  assertEquals(second.headers.get(GEMINI_FAILURE_REASON_HEADER), "quota_exhausted" as GeminiFailureReason);
+  assertEquals(await second.text(), QUOTA_BODY);
+  assertEquals(fetchCalls.length, fetchesAfterFirst);
+  assertEquals(calls.length, rpcsAfterFirst);
+});
+
+Deno.test("geminiFetchWithFallback - account cooldown: auth_error also cools down, keeping its own status", TEST_OPTS, async () => {
+  const { admin } = makeMockAdmin(defaultRpcResults());
+  const { calls: fetchCalls } = mockFetchSequence([errResponse(401, "{}"), okResponse()]);
+
+  await geminiFetchWithFallback(admin, "key", {}, CHAIN, true);
+  const second = await geminiFetchWithFallback(admin, "key", {}, CHAIN, true);
+  assertEquals(second.status, 401);
+  assertEquals(second.headers.get(GEMINI_FAILURE_REASON_HEADER), "auth_error" as GeminiFailureReason);
+  assertEquals(fetchCalls.length, 1);
+});
+
+Deno.test("geminiFetchWithFallback - account cooldown: BYOK calls are never blocked by it, and a BYOK quota failure never starts it", TEST_OPTS, async () => {
+  const { admin } = makeMockAdmin(defaultRpcResults());
+  // Server key hits the cap -> cooldown on. A BYOK call must still go out.
+  let seq = mockFetchSequence([errResponse(429, QUOTA_BODY), okResponse()]);
+  await geminiFetchWithFallback(admin, "key", {}, CHAIN, true);
+  const byok = await geminiFetchWithFallback(admin, "byok-key", {}, CHAIN, false);
+  assertEquals(byok.status, 200);
+  assertEquals(seq.calls.length, 2);
+
+  // Fresh state: a BYOK quota failure must not cool down the server key.
+  const fresh = makeMockAdmin(defaultRpcResults());
+  seq = mockFetchSequence([errResponse(429, QUOTA_BODY), okResponse()]);
+  await geminiFetchWithFallback(fresh.admin, "byok-key", {}, CHAIN, false);
+  const server = await geminiFetchWithFallback(fresh.admin, "key", {}, CHAIN, true);
+  assertEquals(server.status, 200);
+  assertEquals(seq.calls.length, 2);
+});
+
+Deno.test("geminiFetchWithFallback - account cooldown: expires, so the next call probes Gemini and recovers", TEST_OPTS, async () => {
+  const { admin, calls } = makeMockAdmin(defaultRpcResults());
+  const { calls: fetchCalls } = mockFetchSequence([errResponse(429, QUOTA_BODY), okResponse()]);
+  const realNow = Date.now;
+  try {
+    await geminiFetchWithFallback(admin, "key", {}, CHAIN, true);
+    const t0 = realNow();
+    Date.now = () => t0 + 61_000; // past the default 60 s cooldown
+    const res = await geminiFetchWithFallback(admin, "key", {}, CHAIN, true);
+    assertEquals(res.status, 200);
+    assertEquals(fetchCalls.length, 2);
+    assertEquals(calls.some((c) => c.fn === "gemini_account_alert_clear"), true);
+  } finally {
+    Date.now = realNow;
+  }
 });
