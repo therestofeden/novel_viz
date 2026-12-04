@@ -332,6 +332,42 @@ Deno.test("geminiFetchWithFallback - hard ceiling: a hung upstream still gets a 
   assertEquals(Date.now() - t0 < 1000, true);
 });
 
+// ---------- Deadline-aware attempts (2026-12-04) ----------
+// Live trace 2026-12-02 22:31 UTC: a BYOK retry started a fresh 30s attempt
+// with ~14s of a 40s ceiling left, then hit hard_ceiling anyway.
+
+Deno.test("geminiFetchWithFallback - deadline: a LATER attempt is not started when less than MIN_ATTEMPT_MS remains", TEST_OPTS, async () => {
+  const { admin } = makeMockAdmin(defaultRpcResults());
+  const { calls: fetchCalls } = mockFetchSequence([errResponse(503, "overloaded"), okResponse()]);
+  const t0 = Date.now();
+  const logged = await captureConsoleError(async () => {
+    const res = await geminiFetchWithFallback(admin, "byok-key", {}, CHAIN, false, 4_000);
+    assertEquals(res.status, 503);
+    assertEquals(res.headers.get(GEMINI_FAILURE_REASON_HEADER), "hard_ceiling" as GeminiFailureReason);
+  });
+  assertEquals(fetchCalls.length, 1); // model 2 and the retry pass were never started
+  assertEquals(Date.now() - t0 < 1_000, true); // answered at once, no 1.5s backoff, no waiting for the ceiling
+  assertEquals(logged.some((l) => l.includes("hard_ceiling_exceeded")), false);
+});
+
+Deno.test("geminiFetchWithFallback - deadline: the ceiling aborts the in-flight fetch, and a clipped timeout never trips the shared circuit", TEST_OPTS, async () => {
+  const { admin, calls } = makeMockAdmin(defaultRpcResults());
+  const signals: AbortSignal[] = [];
+  globalThis.fetch = ((_url: string, init?: RequestInit) => {
+    const signal = init?.signal as AbortSignal;
+    signals.push(signal);
+    return new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason ?? new DOMException("aborted", "AbortError")));
+    });
+  }) as typeof fetch;
+  const res = await geminiFetchWithFallback(admin, "key", {}, CHAIN, true, 120);
+  assertEquals(res.status, 503);
+  await new Promise((r) => setTimeout(r, 100)); // let the aborted attempt settle
+  assertEquals(signals.length, 1);
+  assertEquals(signals[0].aborted, true); // no orphaned upstream request left running
+  assertEquals(calls.filter((c) => c.fn === "gemini_circuit_record_fail").length, 0);
+});
+
 // ---------- Account cooldown (2026-12-02) ----------
 const QUOTA_BODY = '{"error":{"message":"Your project has exceeded its monthly spending cap. RESOURCE_EXHAUSTED"}}';
 

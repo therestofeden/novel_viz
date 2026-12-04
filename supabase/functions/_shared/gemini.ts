@@ -209,6 +209,26 @@ const GEMINI_TIMEOUT_MS = 30_000;
 const RETRY_BACKOFF_MS = 1_500;
 const RETRY_BUDGET_MS = 45_000;
 
+// 2026-12-04 (daily backend audit): deadline-aware attempts. Every attempt
+// used to get a flat GEMINI_TIMEOUT_MS (30s) even when the call's own
+// maxTotalMs ceiling was a few seconds away, and when the ceiling fired the
+// in-flight fetch kept running in the background. Live trace 2026-12-02
+// 22:31-22:32 UTC (BYOK, analyze-novel retry with maxTotalMs=40s): hydrogen
+// timeout -> 3.6-flash timeout -> 3.6-flash started again with ~14s left ->
+// hard_ceiling_exceeded. Now each attempt's timeout is clipped to the time
+// left, an attempt is not started at all when less than MIN_ATTEMPT_MS
+// remains (a Gemini structured call can't finish in that window, so starting
+// one only burns the user's tokens and pins the worker), and the hard
+// ceiling aborts whatever is still in flight.
+const MIN_ATTEMPT_MS = 5_000;
+
+/** Fetch signal for one attempt: its own timeout plus the call-wide ceiling. */
+function attemptSignal(timeoutMs: number, ceiling?: AbortSignal): AbortSignal {
+  const own = AbortSignal.timeout(timeoutMs);
+  if (!ceiling || typeof AbortSignal.any !== "function") return own;
+  return AbortSignal.any([own, ceiling]);
+}
+
 // Hard DEFAULT ceiling on the ENTIRE geminiFetchWithFallback call (both
 // passes, all models) — callers can override per call via the maxTotalMs
 // parameter. RETRY_BUDGET_MS above only gates whether a retry pass is
@@ -463,10 +483,34 @@ async function attemptFallbackPass(
   // calls circuitIsOpen the normal way. Omitting it preserves the exact
   // prior behavior (geminiFetchWithFallback's retry pass does this).
   firstModelCircuitCheck?: Promise<boolean>,
+  // Absolute epoch-ms deadline for this whole geminiFetchWithFallback call
+  // and the signal its hard ceiling aborts. Both optional so a direct caller
+  // keeps the old flat-timeout behavior.
+  deadline: number = Number.POSITIVE_INFINITY,
+  ceilingSignal?: AbortSignal,
+  // Shared across both passes of one call: how many fetches were started.
+  // The first fetch of a call always runs (clipped to the time left); only
+  // LATER attempts are skipped under MIN_ATTEMPT_MS.
+  started: { n: number } = { n: 0 },
 ): Promise<Response | null> {
   let last: Response | null = null;
   for (let i = 0; i < fallbackChain.length; i++) {
     const model = fallbackChain[i];
+    if (ceilingSignal?.aborted) return last;
+    const remainingMs = deadline - Date.now();
+    if (started.n > 0 && remainingMs < MIN_ATTEMPT_MS) {
+      console.warn(JSON.stringify({ circuit: "deadline_skip", model, remaining_ms: Math.max(0, Math.round(remainingMs)), isServerKey }));
+      const deadlineReason: GeminiFailureReason = "hard_ceiling";
+      return new Response(
+        JSON.stringify({ error: "Gemini fallback chain exceeded its time budget — please try again." }),
+        { status: 503, headers: { "Content-Type": "application/json", [GEMINI_FAILURE_REASON_HEADER]: deadlineReason } },
+      );
+    }
+    const attemptTimeoutMs = Math.max(1, Math.min(GEMINI_TIMEOUT_MS, Math.floor(remainingMs)));
+    started.n++;
+    // A clipped attempt timing out says "our budget ran out", not "this model
+    // is unhealthy" -- it must not trip the shared server circuit.
+    const clipped = attemptTimeoutMs < GEMINI_TIMEOUT_MS;
     // The shared circuit table tracks the SERVER key's per-model health. A
     // BYOK caller's key belongs to a completely independent Google Cloud
     // project/quota — checking it against the server's circuit means a
@@ -486,9 +530,15 @@ async function attemptFallbackPass(
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ max_tokens: MAX_OUTPUT_TOKENS, reasoning_effort: REASONING_EFFORT, ...payload, model }),
-        signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+        signal: attemptSignal(attemptTimeoutMs, ceilingSignal),
       });
     } catch (e) {
+      // The hard ceiling already answered the caller and aborted us: stop
+      // quietly, without blaming this model in the shared circuit.
+      if (ceilingSignal?.aborted) {
+        console.warn(JSON.stringify({ circuit: "aborted_by_ceiling", model, isServerKey }));
+        return last;
+      }
       // Network stall or timeout — treat like a transient 503, trip circuit, try next model.
       // error-leak-ignore: `name` here is e.name/String(e) (a short class-ish
       // tag like "TimeoutError", never a full message), and it only ever
@@ -496,8 +546,8 @@ async function attemptFallbackPass(
       // below -- the actual client-facing Response two lines down uses the
       // fixed string `${model} timed out`, not `name`.
       const name = e instanceof Error ? e.name : String(e);
-      console.warn(JSON.stringify({ circuit: "timeout", model, error: name, isServerKey }));
-      if (isServerKey) await circuitRecordFail(admin, model, undefined, `timeout: ${name}`);
+      console.warn(JSON.stringify({ circuit: "timeout", model, error: name, isServerKey, timeout_ms: attemptTimeoutMs, clipped }));
+      if (isServerKey && !clipped) await circuitRecordFail(admin, model, undefined, `timeout: ${name}`);
       const timeoutReason: GeminiFailureReason = "timeout";
       last = new Response(JSON.stringify({ error: `${model} timed out` }), {
         status: 503,
@@ -653,6 +703,10 @@ export async function geminiFetchWithFallback(
     if (cooled) return cooled;
   }
 
+  const deadline = Date.now() + maxTotalMs;
+  const ceiling = new AbortController();
+  const started = { n: 0 };
+
   const work = (async (): Promise<Response> => {
     // 2026-09-29 (daily-viz-feat): fire the first fallback model's circuit
     // check concurrently with the daily-budget RPC below, instead of only
@@ -712,17 +766,20 @@ export async function geminiFetchWithFallback(
     }
 
     const start = Date.now();
-    const first = await attemptFallbackPass(admin, apiKey, payload, fallbackChain, isServerKey, firstModelCircuitCheck);
+    const first = await attemptFallbackPass(admin, apiKey, payload, fallbackChain, isServerKey, firstModelCircuitCheck, deadline, ceiling.signal, started);
     const firstReason = first?.headers.get(GEMINI_FAILURE_REASON_HEADER);
 
     // Don't retry a quota-exhaustion failure — the whole point of that
     // classification is that it's not transient, so a second pass after a
     // 1.5s backoff would just be another guaranteed-failing round trip.
     const exhausted = !first || ((first.status === 429 || first.status === 503) && firstReason !== "quota_exhausted");
-    if (exhausted && Date.now() - start < RETRY_BUDGET_MS) {
+    // ...and don't start a retry pass that the deadline can't fit: it would
+    // only sleep RETRY_BACKOFF_MS and then deadline_skip anyway.
+    const retryFits = deadline - Date.now() >= RETRY_BACKOFF_MS + MIN_ATTEMPT_MS;
+    if (exhausted && retryFits && !ceiling.signal.aborted && Date.now() - start < RETRY_BUDGET_MS) {
       console.log(JSON.stringify({ circuit: "retry_after_exhaustion", elapsed_ms: Date.now() - start }));
       await sleep(RETRY_BACKOFF_MS);
-      const second = await attemptFallbackPass(admin, apiKey, payload, fallbackChain, isServerKey);
+      const second = await attemptFallbackPass(admin, apiKey, payload, fallbackChain, isServerKey, undefined, deadline, ceiling.signal, started);
       if (second) return second;
     }
 
@@ -749,6 +806,12 @@ export async function geminiFetchWithFallback(
   const timeout = new Promise<Response>((resolve) => {
     ceilingTimer = setTimeout(() => {
       console.error(JSON.stringify({ fn: "geminiFetch", error: "hard_ceiling_exceeded", max_total_ms: maxTotalMs }));
+      // Abort whatever attempt is still in flight (2026-12-04): it used to
+      // keep running after we'd already answered, spending tokens (a BYOK
+      // user's own) on a result nobody would read and keeping the worker
+      // alive. Only on the ceiling path -- after a success the caller is
+      // still reading the body, which this signal also governs.
+      ceiling.abort();
       const hardCeilingReason: GeminiFailureReason = "hard_ceiling";
       resolve(new Response(
         JSON.stringify({ error: "Gemini fallback chain exceeded its time budget — please try again." }),
@@ -760,8 +823,9 @@ export async function geminiFetchWithFallback(
   try {
     return await Promise.race([work, timeout]);
   } finally {
-    // When the ceiling wins, `work` deliberately keeps running in the
-    // background (it still records circuit outcomes); only the timer is ours.
+    // When the ceiling wins, the timer callback has already aborted the
+    // in-flight attempt; `work` then settles on its own without touching
+    // the circuit for that attempt.
     if (ceilingTimer !== undefined) clearTimeout(ceilingTimer);
   }
 }
