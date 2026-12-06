@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
-import { formEncode, membershipColumns, shouldApplySubscription, signPayload, verifyStripeSignature } from "./stripe.ts";
+import { formEncode, idempotencyKey, membershipColumns, shouldApplySubscription, signPayload, verifyStripeSignature } from "./stripe.ts";
 
 Deno.test("formEncode uses Stripe's bracket syntax", () => {
   const s = formEncode({
@@ -54,4 +54,15 @@ Deno.test("shouldApplySubscription: same subscription, entitling newcomer, or em
   assert(shouldApplySubscription({ stripe_subscription_id: "sub_old", status: "canceled" }, { id: "sub_new", status: "active" }));
   assert(shouldApplySubscription({ stripe_subscription_id: "sub_old", status: "active" }, { id: "sub_new", status: "trialing" }));
   assert(shouldApplySubscription({ stripe_subscription_id: "sub_old", status: "canceled" }, { id: "sub_new", status: "incomplete" }));
+});
+
+Deno.test("idempotencyKey is stable, param-sensitive and hides its inputs", async () => {
+  const a = await idempotencyKey("nv-cust", "user-1", "a@b.c");
+  assertEquals(a, await idempotencyKey("nv-cust", "user-1", "a@b.c"));
+  assertEquals(a.startsWith("nv-cust-"), true);
+  assertEquals(a.length, "nv-cust-".length + 40);
+  assertEquals(a.includes("user-1") || a.includes("a@b.c"), false);
+  assertEquals(a === await idempotencyKey("nv-cust", "user-1", "x@b.c"), false);
+  // Part boundaries matter: ("ab","c") != ("a","bc").
+  assertEquals(await idempotencyKey("k", "ab", "c") === await idempotencyKey("k", "a", "bc"), false);
 });

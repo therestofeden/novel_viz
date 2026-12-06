@@ -20,11 +20,19 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { buildCorsHeaders } from "../_shared/cors.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
-import { ENTITLING_STATUSES, stripeRequest, StripeError } from "../_shared/stripe.ts";
+import { ENTITLING_STATUSES, idempotencyKey, stripeRequest, StripeError } from "../_shared/stripe.ts";
+import { raceRateLimitCount } from "../_shared/rate-limit.ts";
 
 const MAX_BODY_BYTES = 2_000;
 const DB_TIMEOUT_MS = 4000;
 const DEFAULT_APP_URL = "https://novel-viz.vercel.app";
+// 2026-12-06: per-reader cap. Every call makes 1-4 Stripe API calls, and
+// Stripe's rate limit is per ACCOUNT, so one scripted signed-in user could
+// otherwise starve checkout for every reader. 20/hour is far above any human.
+const ROUTE = "membership";
+const RATE_LIMIT_PER_HOUR = 20;
+// Double clicks / retries inside this window reuse one Checkout Session.
+const CHECKOUT_DEDUP_WINDOW_MS = 60_000;
 
 async function withTimeout<T, F = T>(promise: PromiseLike<T>, fallback: F, timeoutMs = DB_TIMEOUT_MS): Promise<T | F> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -95,10 +103,32 @@ Deno.serve(async (req) => {
     const origin = appOrigin(corsHeaders);
     const path = safePath(body?.return_path);
 
-    const { data: row } = await withTimeout(
+    // Per-reader throttle, keyed by a hash of the user id (fails open).
+    const userKey = await idempotencyKey("user", user.id);
+    const recent = await raceRateLimitCount(admin.rpc("count_recent_events", {
+      p_ip_hash: userKey, p_route: ROUTE, p_window_seconds: 3600, p_prefetch_only: false,
+    }));
+    if (typeof recent === "number" && recent >= RATE_LIMIT_PER_HOUR) {
+      console.log(JSON.stringify({ fn: "membership", stage: action, problem: "rate_limited" }));
+      return new Response(JSON.stringify({ error: "Too many attempts. Please try again in a little while.", code: "rate_limited" }), {
+        status: 429, headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": "600" },
+      });
+    }
+    Promise.resolve(admin.from("rate_limit_events").insert({ ip_hash: userKey, route: ROUTE, is_prefetch: false }))
+      .then(() => {}).catch(() => {});
+
+    const { data: row, error: rowErr } = await withTimeout(
       admin.from("memberships").select("stripe_customer_id").eq("user_id", user.id).maybeSingle(),
       { data: null, error: { message: "timeout" } } as unknown as { data: { stripe_customer_id: string | null } | null; error: unknown },
     );
+    // 2026-12-06: fail closed. A timed-out read used to look like "no row",
+    // so checkout created a SECOND Stripe customer and overwrote the stored
+    // one (orphaning the reader's billing history) and skipped the
+    // already-subscribed check (risking a double subscription).
+    if (rowErr) {
+      console.error(JSON.stringify({ fn: "membership", stage: "read", error: String((rowErr as { message?: string })?.message ?? rowErr).slice(0, 200) }));
+      return json(503, { error: "Couldn't load your membership. Please try again.", code: "temporarily_unavailable" });
+    }
     let customerId = row?.stripe_customer_id ?? null;
 
     if (action === "portal") {
@@ -121,7 +151,7 @@ Deno.serve(async (req) => {
       const customer = await stripeRequest<{ id: string }>(secretKey, "POST", "/customers", {
         email: user.email ?? undefined,
         metadata: { user_id: user.id },
-      });
+      }, await idempotencyKey("nv-cust", user.id, user.email ?? ""));
       customerId = customer.id;
       const { error: upsertErr } = await withTimeout(
         admin.from("memberships").upsert(
@@ -159,7 +189,10 @@ Deno.serve(async (req) => {
       ...(automaticTax ? { automatic_tax: { enabled: true }, customer_update: { address: "auto" } } : {}),
       success_url: withParam(origin, path, "membership", "welcome"),
       cancel_url: withParam(origin, path, "membership", "cancelled"),
-    });
+    }, await idempotencyKey(
+      "nv-checkout", user.id, customerId, priceId, origin, path, String(automaticTax),
+      String(Math.floor(Date.now() / CHECKOUT_DEDUP_WINDOW_MS)),
+    ));
     return json(200, { url: session.url });
   } catch (err) {
     const status = err instanceof StripeError ? err.status : 0;

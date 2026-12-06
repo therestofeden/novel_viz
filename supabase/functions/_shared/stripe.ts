@@ -43,6 +43,7 @@ export async function stripeRequest<T = Record<string, unknown>>(
   method: "GET" | "POST",
   path: string,
   params?: FormObject,
+  idempotencyKey?: string,
 ): Promise<T> {
   const body = params ? formEncode(params) : "";
   const url = method === "GET" && body ? `${STRIPE_API}${path}?${body}` : `${STRIPE_API}${path}`;
@@ -51,6 +52,9 @@ export async function stripeRequest<T = Record<string, unknown>>(
     headers: {
       Authorization: `Bearer ${secretKey}`,
       ...(method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+      // Stripe replays the first response for the same key for 24 h, so a
+      // double click or a client retry can't create a second object.
+      ...(method === "POST" && idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
     body: method === "POST" ? body : undefined,
     signal: AbortSignal.timeout(STRIPE_TIMEOUT_MS),
@@ -61,6 +65,16 @@ export async function stripeRequest<T = Record<string, unknown>>(
     throw new StripeError(res.status, err?.code, err?.message ?? `stripe ${res.status}`);
   }
   return json as T;
+}
+
+/**
+ * Stable Stripe Idempotency-Key from its parts (2026-12-06). Hashed so no
+ * user id or email travels in a header, and so the key changes whenever a
+ * request parameter does (Stripe rejects a reused key with different params).
+ */
+export async function idempotencyKey(prefix: string, ...parts: string[]): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(parts.join("\u0000")));
+  return `${prefix}-${hex(digest).slice(0, 40)}`;
 }
 
 function hex(buf: ArrayBuffer): string {
