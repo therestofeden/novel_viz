@@ -40,6 +40,7 @@ const MAX_FIELD_LEN = 300;
 
 import { buildCorsHeaders } from "../_shared/cors.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
+import { buyLinkCacheHeaders, isPinnedCountry } from "../_shared/buy-link-cache.ts";
 
 // title/author cap at 300 chars each (MAX_FIELD_LEN below) plus an optional
 // 2-char country override — small.
@@ -413,10 +414,8 @@ Deno.serve(async (req) => {
     }
 
     const detected = detectCountry(req);
-    const country =
-      countryOverride && countryOverride.length === 2
-        ? countryOverride.toUpperCase()
-        : detected.country;
+    const pinned = isPinnedCountry(countryOverride);
+    const country = pinned ? countryOverride!.trim().toUpperCase() : detected.country;
 
     const vendors = COUNTRY_VENDORS[country] || COUNTRY_VENDORS["US"];
 
@@ -449,8 +448,9 @@ Deno.serve(async (req) => {
         headers: {
           ...corsHeaders,
           "Content-Type": "application/json",
-          // Country-keyed; safe to cache at the edge for a day.
-          "Cache-Control": "public, max-age=86400",
+          // Public only when ?country= pins the body to the URL; a
+          // header-detected country must never reach a shared cache.
+          ...buyLinkCacheHeaders(pinned),
         },
       },
     );
@@ -473,7 +473,7 @@ Deno.serve(async (req) => {
         },
         options: [],
       }),
-      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" } },
     );
   }
 });
