@@ -15,7 +15,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { readTextBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
-import { membershipColumns, shouldApplySubscription, stripeRequest, type StripeSubscription, verifyStripeSignature } from "../_shared/stripe.ts";
+import { membershipColumns, stripeRequest, type StripeSubscription, verifyStripeSignature } from "../_shared/stripe.ts";
 
 const MAX_BODY_BYTES = 256_000;
 const DB_TIMEOUT_MS = 4000;
@@ -83,6 +83,9 @@ Deno.serve(async (req) => {
     if (!subId) return new Response(JSON.stringify({ received: true, ignored: event.type }), { status: 200, headers: HEADERS });
 
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    // Taken BEFORE asking Stripe: the DB keeps the newest fetch it has applied,
+    // so a delivery that read older state but finished later is dropped.
+    const fetchedAt = new Date().toISOString();
     const sub = await stripeRequest<StripeSubscription>(stripeKey, "GET", `/subscriptions/${encodeURIComponent(subId)}`);
     const cols = membershipColumns(sub);
 
@@ -105,28 +108,30 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ received: true, unmatched: true }), { status: 200, headers: HEADERS });
     }
 
-    // Never let a dead duplicate subscription overwrite the reader's live one.
-    const { data: current, error: readErr } = await withTimeout(
-      admin.from("memberships").select("stripe_subscription_id, status").eq("user_id", userId).maybeSingle(),
-      TIMED_OUT,
-    );
-    if (readErr) {
-      // 500 so Stripe retries: deciding blind could revoke a paying reader.
-      console.error(JSON.stringify({ fn: "stripe-webhook", event: event.type, id: event.id, stage: "read", error: String((readErr as { message?: string })?.message ?? readErr).slice(0, 200) }));
-      return new Response(JSON.stringify({ error: "storage failed" }), { status: 500, headers: HEADERS });
-    }
-    if (!shouldApplySubscription(current as { stripe_subscription_id?: string | null; status?: string | null } | null, { id: sub.id, status: sub.status })) {
-      console.warn(JSON.stringify({ fn: "stripe-webhook", event: event.type, id: event.id, problem: "stale_duplicate_subscription", sub: sub.id, status: sub.status }));
-      return new Response(JSON.stringify({ received: true, skipped: "duplicate_subscription" }), { status: 200, headers: HEADERS });
-    }
-
-    const { error } = await withTimeout(
-      admin.from("memberships").upsert({ user_id: userId, ...cols }, { onConflict: "user_id" }),
+    // One atomic step in Postgres (2026-12-08): row lock, the dead-duplicate
+    // rule and the fetched-at ordering check, then the write. Replaces a
+    // read-then-upsert that let overlapping deliveries leave stale state.
+    const { data: outcome, error } = await withTimeout(
+      admin.rpc("apply_stripe_subscription", {
+        p_user_id: userId,
+        p_fetched_at: fetchedAt,
+        p_customer_id: cols.stripe_customer_id,
+        p_subscription_id: cols.stripe_subscription_id,
+        p_status: cols.status,
+        p_price_id: cols.price_id,
+        p_current_period_end: cols.current_period_end,
+        p_cancel_at_period_end: cols.cancel_at_period_end,
+      }),
       TIMED_OUT,
     );
     if (error) {
-      console.error(JSON.stringify({ fn: "stripe-webhook", event: event.type, id: event.id, stage: "upsert", error: String((error as { message?: string })?.message ?? error).slice(0, 200) }));
+      // 500 so Stripe retries: deciding blind could revoke a paying reader.
+      console.error(JSON.stringify({ fn: "stripe-webhook", event: event.type, id: event.id, stage: "apply", error: String((error as { message?: string })?.message ?? error).slice(0, 200) }));
       return new Response(JSON.stringify({ error: "storage failed" }), { status: 500, headers: HEADERS });
+    }
+    if (outcome !== "applied") {
+      console.warn(JSON.stringify({ fn: "stripe-webhook", event: event.type, id: event.id, skipped: outcome, sub: sub.id, status: sub.status }));
+      return new Response(JSON.stringify({ received: true, skipped: outcome }), { status: 200, headers: HEADERS });
     }
 
     // Audit trail of processed deliveries (best effort, ignore duplicates).

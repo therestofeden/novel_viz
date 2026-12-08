@@ -161,6 +161,8 @@ export const ENTITLING_STATUSES = new Set(["active", "trialing", "past_due"]);
  * access when the duplicate is cancelled or expires. Rule: a non-entitling
  * subscription never replaces a row that points at a *different*,
  * still-entitling subscription. Same subscription, or an entitling one, wins.
+ * Since 2026-12-08 the webhook enforces this inside Postgres
+ * (public.apply_stripe_subscription, under a row lock); keep the two in sync.
  */
 export function shouldApplySubscription(
   existing: { stripe_subscription_id?: string | null; status?: string | null } | null | undefined,
