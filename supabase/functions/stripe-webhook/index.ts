@@ -15,7 +15,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { readTextBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
-import { membershipColumns, stripeRequest, type StripeSubscription, verifyStripeSignature } from "../_shared/stripe.ts";
+import { isMissingStripeObject, membershipColumns, stripeRequest, type StripeSubscription, verifyStripeSignature } from "../_shared/stripe.ts";
 
 const MAX_BODY_BYTES = 256_000;
 const DB_TIMEOUT_MS = 4000;
@@ -86,7 +86,17 @@ Deno.serve(async (req) => {
     // Taken BEFORE asking Stripe: the DB keeps the newest fetch it has applied,
     // so a delivery that read older state but finished later is dropped.
     const fetchedAt = new Date().toISOString();
-    const sub = await stripeRequest<StripeSubscription>(stripeKey, "GET", `/subscriptions/${encodeURIComponent(subId)}`);
+    let sub: StripeSubscription;
+    try {
+      sub = await stripeRequest<StripeSubscription>(stripeKey, "GET", `/subscriptions/${encodeURIComponent(subId)}`);
+    } catch (e) {
+      if (!isMissingStripeObject(e)) throw e; // 401/429/5xx/timeout -> 500, Stripe retries
+      // 2026-12-09: the subscription does not exist for this key (deleted test
+      // sub, wrong mode/account). Retrying can't fix that, and a 500 here made
+      // Stripe redeliver for 3 days. Change nothing, answer 200, log for a human.
+      console.warn(JSON.stringify({ fn: "stripe-webhook", event: event.type, id: event.id, problem: "subscription_not_found", sub: subId.slice(0, 64) }));
+      return new Response(JSON.stringify({ received: true, missing: true }), { status: 200, headers: HEADERS });
+    }
     const cols = membershipColumns(sub);
 
     // Who is this? checkout carries client_reference_id; subscriptions carry

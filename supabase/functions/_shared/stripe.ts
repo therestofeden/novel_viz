@@ -18,6 +18,17 @@ export class StripeError extends Error {
   }
 }
 
+/**
+ * True when Stripe says the object does not exist (404 / resource_missing):
+ * a deleted test-mode subscription, or an event from another account or mode.
+ * Retrying can never succeed, so callers answer 200 instead of letting Stripe
+ * retry for three days. Auth (401/403), rate limits (429), 5xx and timeouts
+ * are NOT permanent: those stay retryable.
+ */
+export function isMissingStripeObject(err: unknown): boolean {
+  return err instanceof StripeError && (err.status === 404 || err.stripeCode === "resource_missing");
+}
+
 type FormValue = string | number | boolean | null | undefined | FormObject | FormValue[];
 interface FormObject { [k: string]: FormValue }
 

@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
-import { formEncode, idempotencyKey, membershipColumns, shouldApplySubscription, signPayload, verifyStripeSignature } from "./stripe.ts";
+import { formEncode, idempotencyKey, isMissingStripeObject, StripeError, membershipColumns, shouldApplySubscription, signPayload, verifyStripeSignature } from "./stripe.ts";
 
 Deno.test("formEncode uses Stripe's bracket syntax", () => {
   const s = formEncode({
@@ -65,4 +65,14 @@ Deno.test("idempotencyKey is stable, param-sensitive and hides its inputs", asyn
   assertEquals(a === await idempotencyKey("nv-cust", "user-1", "x@b.c"), false);
   // Part boundaries matter: ("ab","c") != ("a","bc").
   assertEquals(await idempotencyKey("k", "ab", "c") === await idempotencyKey("k", "a", "bc"), false);
+});
+
+Deno.test("isMissingStripeObject: only 404 / resource_missing are permanent", () => {
+  assert(isMissingStripeObject(new StripeError(404, "resource_missing", "No such subscription")));
+  assert(isMissingStripeObject(new StripeError(400, "resource_missing", "No such subscription")));
+  assert(!isMissingStripeObject(new StripeError(401, undefined, "bad key")));
+  assert(!isMissingStripeObject(new StripeError(429, "rate_limit", "slow down")));
+  assert(!isMissingStripeObject(new StripeError(500, undefined, "boom")));
+  assert(!isMissingStripeObject(new Error("timeout")));
+  assert(!isMissingStripeObject(null));
 });
