@@ -31,7 +31,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import { buildCorsHeaders } from "../_shared/cors.ts";
 import { raceRateLimitCount } from "../_shared/rate-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
-import { filterBlocked } from "../_shared/guardrails.ts";
+import { filterBlocked, matchesCorePattern } from "../_shared/guardrails.ts";
 
 interface PopularBook {
   title: string;
@@ -213,6 +213,9 @@ Deno.serve(async (req) => {
       search_cache: CacheRow[];
       canon: { title: string; author: string }[];
       seed: string[];
+      // 2026-12-10: true when the RPC already dropped discovery-blocked books
+      // (migration 20261210100000). Older RPC versions omit it.
+      blocklist_applied?: boolean;
     };
     const rpcSourcesP = withTimeout<Sources | null>(
       Promise.resolve(supabase.rpc("get_popular_books_sources")).then(({ data, error }) => {
@@ -299,6 +302,7 @@ Deno.serve(async (req) => {
     let canonRows: { title: string; author: string }[];
     let seedRows: { entry: string }[];
     let fetchPath: "rpc" | "legacy";
+    let blocklistApplied = false;
 
     if (rpcSources) {
       fetchPath = "rpc";
@@ -306,6 +310,7 @@ Deno.serve(async (req) => {
       cacheRes = { data: rpcSources.search_cache, error: null };
       canonRows = rpcSources.canon;
       seedRows = rpcSources.seed.map((entry) => ({ entry }));
+      blocklistApplied = rpcSources.blocklist_applied === true;
     } else {
       fetchPath = "legacy";
       const legacy = await Promise.all([
@@ -419,13 +424,19 @@ Deno.serve(async (req) => {
     // suggestions and background prefetch, so blocked books (Mein Kampf etc.)
     // stay out of it. They remain findable through search-books, which is
     // what an explicit search uses.
-    const results = await filterBlocked(
-      supabase,
-      Array.from(dedupe.values())
-        .filter((b) => b.title.length > 1)
-        .sort((a, b) => b.popularity - a.popularity)
-        .slice(0, 10000),
-    );
+    //
+    // 2026-12-10 (daily_backend): when the sources RPC says it already applied
+    // the blocklist, skip the second RPC. It was a serial round trip that sent
+    // all ~3.6k titles back to Postgres (821 ms origin time on 12-10 04:03,
+    // on a 2.6 s memo miss). The zero-cost core patterns still run, so the
+    // most obvious titles stay out even if the SQL list is wrong.
+    const ranked = Array.from(dedupe.values())
+      .filter((b) => b.title.length > 1)
+      .sort((a, b) => b.popularity - a.popularity)
+      .slice(0, 10000);
+    const results = blocklistApplied
+      ? ranked.filter((b) => !matchesCorePattern(b.title))
+      : await filterBlocked(supabase, ranked);
 
     const etag = `W/"pop-${results.length}-${now}"`;
     cachedPayload = { results, etag };
@@ -461,6 +472,7 @@ Deno.serve(async (req) => {
       canon_rows: canonRows.length,
       seed_rows: seedRows.length,
       fetch_path: fetchPath,
+      blocklist: blocklistApplied ? "sql" : "rpc",
       ms: Math.round(performance.now() - t0),
     }));
 
