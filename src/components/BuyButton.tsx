@@ -1,7 +1,6 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { ShoppingBag, Loader2, ExternalLink, ChevronDown, Leaf, Store, Package, X } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { track } from "@/lib/track";
 
@@ -40,6 +39,7 @@ const inflight = new Map<string, Promise<Resolved>>();
 // that a stall degrades to the existing Amazon-fallback branch below well
 // within a user's patience for a single tap.
 const RESOLVE_TIMEOUT_MS = 8_000;
+const BUY_LINK_ENDPOINT = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/resolve-buy-link`;
 
 const cacheKey = (title: string, author: string) =>
   `${(title || "").toLowerCase().trim()}|${(author || "").toLowerCase().trim()}`;
@@ -110,10 +110,27 @@ async function resolve(title: string, author: string): Promise<Resolved> {
 
   const p = (async () => {
     const country = guessCountryFromTimezone();
-    const { data, error } = await supabase.functions.invoke("resolve-buy-link", {
-      body: { title, author, ...(country ? { country } : {}) },
-      signal: AbortSignal.timeout(RESOLVE_TIMEOUT_MS),
-    });
+    // 2026-12-11 (daily backend): plain GET, no custom headers. The function
+    // runs with verify_jwt=false, so this is a CORS "simple request": no
+    // OPTIONS preflight (one round trip and one edge invocation saved per
+    // cold lookup). With ?country= pinned the function answers
+    // `Cache-Control: public, max-age=86400`, so the browser HTTP cache
+    // serves repeat lookups across reloads with zero network. Without a
+    // country the function falls back to `private, max-age=3600` + geo Vary.
+    let data: Partial<Resolved> | null = null;
+    let error: unknown = null;
+    try {
+      const qs = new URLSearchParams({ title, author });
+      if (country) qs.set("country", country);
+      const res = await fetch(`${BUY_LINK_ENDPOINT}?${qs}`, {
+        method: "GET",
+        signal: AbortSignal.timeout(RESOLVE_TIMEOUT_MS),
+      });
+      if (res.ok) data = (await res.json()) as Partial<Resolved>;
+      else error = new Error(`resolve-buy-link ${res.status}`);
+    } catch (e) {
+      error = e;
+    }
     if (error || !data?.primary?.url) {
       const fallback: Resolved = {
         country: "US",
