@@ -18,11 +18,34 @@
 // limit" via `typeof count === "number"`) — a false negative here just
 // means a very rare skipped rate-limit check, never a false 429 for a real
 // user.
+//
+// 2026-12-12 (daily_backend): cold-isolate budget. The first RPC an edge
+// isolate makes opens a fresh connection to PostgREST (DNS + TLS + pool
+// checkout), which after an idle period routinely takes longer than the warm
+// 800 ms budget. With traffic this low almost every burst starts cold, so the
+// rate limit was skipped on exactly the request an abuser controls: the
+// first one after a quiet spell. Until this isolate has completed one RPC,
+// the budget is COLD_TIMEOUT_MS; after that it drops back to the warm 800 ms.
+// The warm path is unchanged. A timeout now logs one structured warning, so
+// fail-open events show up in function logs instead of passing silently.
+export const WARM_TIMEOUT_MS = 800;
+export const COLD_TIMEOUT_MS = 2000;
+let isolateWarm = false;
+
+/** Test hook: put the module back in its cold, freshly-booted state. */
+export function _resetRateLimitWarmth(): void {
+  isolateWarm = false;
+}
+
 export async function raceRateLimitCount(
   rpcPromise: PromiseLike<{ data: number | null; error: unknown }>,
-  timeoutMs = 800,
+  timeoutMs?: number,
 ): Promise<number | null> {
+  const budget = timeoutMs ?? (isolateWarm ? WARM_TIMEOUT_MS : COLD_TIMEOUT_MS);
   const countPromise = Promise.resolve(rpcPromise).then(({ data, error }) => {
+    // Any round trip that reached PostgREST, error or not, means the
+    // connection is open.
+    isolateWarm = true;
     if (error) throw error;
     return data;
   });
@@ -36,7 +59,15 @@ export async function raceRateLimitCount(
     return await Promise.race([
       countPromise,
       new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
+        timer = setTimeout(() => {
+          console.warn(JSON.stringify({
+            event: "rate_limit_fail_open",
+            reason: "timeout",
+            budget_ms: budget,
+            cold: !isolateWarm,
+          }));
+          resolve(null);
+        }, budget);
         // @ts-ignore — Deno's setTimeout return type isn't a Node Timer
         if (timer?.unref) timer.unref();
       }),

@@ -9,7 +9,12 @@
 //
 // Run: deno test supabase/functions/_shared/
 import { assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
-import { raceRateLimitCount } from "./rate-limit.ts";
+import {
+  _resetRateLimitWarmth,
+  COLD_TIMEOUT_MS,
+  raceRateLimitCount,
+  WARM_TIMEOUT_MS,
+} from "./rate-limit.ts";
 
 Deno.test("raceRateLimitCount - returns the count on a fast, successful RPC", async () => {
   const rpc = Promise.resolve({ data: 3, error: null });
@@ -52,4 +57,62 @@ Deno.test("raceRateLimitCount - fails open (null) when the RPC hangs past the ti
 Deno.test("raceRateLimitCount - fails open (null) if the RPC promise itself rejects", async () => {
   const rejecting = Promise.reject(new Error("network error"));
   assertEquals(await raceRateLimitCount(rejecting, 800), null);
+});
+
+// 2026-12-12: cold-isolate budget. A cold isolate's first RPC (fresh
+// PostgREST connection) gets COLD_TIMEOUT_MS instead of failing open at 800 ms.
+function slowRpc(ms: number, data = 4) {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const p = new Promise<{ data: number | null; error: unknown }>((resolve) => {
+    t = setTimeout(() => resolve({ data, error: null }), ms);
+  });
+  return { p, cancel: () => clearTimeout(t) };
+}
+
+Deno.test("raceRateLimitCount - cold isolate waits past the warm budget for the first RPC", async () => {
+  _resetRateLimitWarmth();
+  // Slower than the warm budget, well inside the cold one.
+  const { p, cancel } = slowRpc(WARM_TIMEOUT_MS + 300);
+  const result = await raceRateLimitCount(p);
+  cancel();
+  assertEquals(result, 4);
+});
+
+Deno.test("raceRateLimitCount - once warm, the 800 ms budget applies again", async () => {
+  _resetRateLimitWarmth();
+  assertEquals(await raceRateLimitCount(Promise.resolve({ data: 1, error: null })), 1);
+  const { p, cancel } = slowRpc(WARM_TIMEOUT_MS + 300);
+  const start = performance.now();
+  const result = await raceRateLimitCount(p);
+  const elapsed = performance.now() - start;
+  cancel();
+  assertEquals(result, null);
+  if (elapsed > COLD_TIMEOUT_MS - 200) {
+    throw new Error(`warm isolate used the cold budget (${elapsed}ms)`);
+  }
+});
+
+Deno.test("raceRateLimitCount - an RPC error still warms the isolate", async () => {
+  _resetRateLimitWarmth();
+  assertEquals(
+    await raceRateLimitCount(Promise.resolve({ data: null, error: { message: "boom" } })),
+    null,
+  );
+  const { p, cancel } = slowRpc(WARM_TIMEOUT_MS + 300);
+  const result = await raceRateLimitCount(p);
+  cancel();
+  assertEquals(result, null);
+});
+
+Deno.test("raceRateLimitCount - cold isolate still fails open on a real hang", async () => {
+  _resetRateLimitWarmth();
+  const { p, cancel } = slowRpc(COLD_TIMEOUT_MS + 2000);
+  const start = performance.now();
+  const result = await raceRateLimitCount(p);
+  const elapsed = performance.now() - start;
+  cancel();
+  assertEquals(result, null);
+  if (elapsed > COLD_TIMEOUT_MS + 1000) {
+    throw new Error(`cold budget not enforced (${elapsed}ms)`);
+  }
 });
