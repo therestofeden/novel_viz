@@ -1,5 +1,11 @@
 name: Keep Edge Functions Warm
 
+# 2026-12-17 (daily_backend): every DB-bound ping now carries
+# forceFunctionRegion=eu-west-1. GitHub runners are in the US, so these pings
+# warmed us-west-1 isolates that no EU reader ever hits, and the popular-books
+# ping built the CDN snapshot with transatlantic DB round trips (1.6-2.4 s vs
+# 284 ms in eu-west-1). resolve-buy-link stays unpinned (no DB, geo-routed).
+
 # Pings edge functions every 5 minutes to prevent Supabase cold starts
 # (~1-2s penalty) on the first real request.
 # - The 4 Gemini functions (analyze-novel, takeaways, recommend-anti-shelf,
@@ -104,7 +110,7 @@ jobs:
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
             -d '{"is_warmup":true}' \
-            https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/analyze-novel
+            "https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/analyze-novel?forceFunctionRegion=eu-west-1"
         continue-on-error: true
 
       - name: Ping takeaways
@@ -114,7 +120,7 @@ jobs:
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
             -d '{"is_warmup":true}' \
-            https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/takeaways
+            "https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/takeaways?forceFunctionRegion=eu-west-1"
         continue-on-error: true
 
       - name: Ping recommend-anti-shelf
@@ -124,7 +130,7 @@ jobs:
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
             -d '{"is_warmup":true}' \
-            https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/recommend-anti-shelf
+            "https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/recommend-anti-shelf?forceFunctionRegion=eu-west-1"
         continue-on-error: true
 
       - name: Ping recommend-by-dna
@@ -134,7 +140,7 @@ jobs:
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
             -d '{"is_warmup":true}' \
-            https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/recommend-by-dna
+            "https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/recommend-by-dna?forceFunctionRegion=eu-west-1"
         continue-on-error: true
 
       - name: Ping dna-consensus
@@ -144,7 +150,7 @@ jobs:
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
             -d '{"is_warmup":true}' \
-            https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/dna-consensus
+            "https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/dna-consensus?forceFunctionRegion=eu-west-1"
         continue-on-error: true
 
       - name: Ping search-books
@@ -153,6 +159,7 @@ jobs:
             -G \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
             --data-urlencode "q=" \
+            --data-urlencode "forceFunctionRegion=eu-west-1" \
             https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/search-books
         continue-on-error: true
 
@@ -160,7 +167,7 @@ jobs:
         run: |
           curl -sf -o /dev/null \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
-            https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/popular-books
+            "https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/popular-books?forceFunctionRegion=eu-west-1"
         continue-on-error: true
 
       - name: Ping resolve-buy-link
@@ -186,7 +193,7 @@ jobs:
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
             -H "x-maintenance-secret: ${{ secrets.MAINTENANCE_SECRET }}" \
-            https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/db-maintenance
+            "https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/db-maintenance?forceFunctionRegion=eu-west-1"
         continue-on-error: true
 
       - name: Check health endpoint
@@ -204,4 +211,4 @@ jobs:
         run: |
           curl -sf \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
-            https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/health
+            "https://ecsublyvcvzdkvggxwlh.supabase.co/functions/v1/health?forceFunctionRegion=eu-west-1"

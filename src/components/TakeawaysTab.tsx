@@ -1,3 +1,4 @@
+import { functionUrl } from "@/lib/functions-url";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, BookOpen, CheckCircle2, Copy, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -152,7 +153,7 @@ export function TakeawaysTab({ analysis, cacheKey }: Props) {
     }
 
     try {
-      const url = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/takeaways`;
+      const url = functionUrl("takeaways");
       // The edge function's own Gemini call is hard-capped at 90s
       // (MAX_TOTAL_MS in supabase/functions/_shared/gemini.ts), so this is
       // never legitimately open-ended like the analyze/synthesize streams
@@ -253,7 +254,7 @@ export function TakeawaysTab({ analysis, cacheKey }: Props) {
     };
 
     try {
-      const url = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/takeaways`;
+      const url = functionUrl("takeaways");
       armIdleTimer();
       const res = await fetch(url, {
         method: "POST",

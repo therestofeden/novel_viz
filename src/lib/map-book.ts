@@ -1,3 +1,4 @@
+import { functionUrl } from "@/lib/functions-url";
 import { supabase } from "@/integrations/supabase/client";
 
 /**
@@ -29,7 +30,7 @@ export function mapBookInBackground(title: string, author?: string | null): Prom
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const geminiKey = (session?.user?.user_metadata?.gemini_key as string | undefined) || undefined;
-      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/analyze-novel`, {
+      const res = await fetch(functionUrl("analyze-novel"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

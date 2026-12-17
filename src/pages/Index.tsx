@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, lazy, Suspense, FormEvent } from "react";
+import { functionUrl } from "@/lib/functions-url";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Loader2, Search, RefreshCw, Eye, EyeOff, Key } from "lucide-react";
 import { NovelVizLogo } from "@/components/NovelVizLogo";
@@ -455,7 +456,7 @@ const Index = () => {
     prefetchedRef.current.add(key);
     // Fire-and-forget. The edge function will warm the cache; if there's a hit,
     // the actual click resolves in <300ms.
-    const url = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/analyze-novel`;
+    const url = functionUrl("analyze-novel");
     fetch(url, {
       method: "POST",
       headers: {
@@ -527,7 +528,7 @@ const Index = () => {
     // malformed, older than 48 h, or slower than 2.5 s -- so behaviour is
     // never worse than before, and the function call also refreshes it.
     const base = import.meta.env.VITE_SUPABASE_URL;
-    const fnUrl = `${base}/functions/v1/popular-books`;
+    const fnUrl = functionUrl("popular-books");
     const snapshotUrl = `${base}/storage/v1/object/public/public-snapshots/popular-books/v1.json`;
     const SNAPSHOT_MAX_AGE_MS = 48 * 60 * 60 * 1000;
     const fromFunction = () =>
@@ -689,7 +690,7 @@ const Index = () => {
       // server-side timeout style.
       const timeoutId = setTimeout(() => ctrl.abort(), SEARCH_SUGGEST_TIMEOUT_MS);
       try {
-        const endpoint = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/search-books?q=${encodeURIComponent(q)}&limit=8`;
+        const endpoint = functionUrl("search-books", { q, limit: 8 });
         const token = tokenRef.current ?? import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
         const headers: Record<string, string> = {
           apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
@@ -1043,7 +1044,7 @@ const Index = () => {
       }
     }
 
-    const url = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/analyze-novel`;
+    const url = functionUrl("analyze-novel");
     // Refinement is checked against the reader's membership server-side, so it
     // has to carry their own access token rather than the publishable key.
     const refineToken = isRefine ? (await supabase.auth.getSession()).data.session?.access_token : undefined;
