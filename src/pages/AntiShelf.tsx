@@ -9,6 +9,7 @@ import { track } from "@/lib/track";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { BuyButton, prewarmBuyLinks } from "@/components/BuyButton";
+import { pinnedFunction } from "@/lib/functions-url";
 
 // Stable identifier for a recommended book (matches edge function side).
 const recKeyOf = (title: string, author: string) =>
@@ -170,7 +171,7 @@ const AntiShelf = () => {
       // Send feedback + blocks so the prompt can incorporate them; included in cache signature too.
       const liked = Object.entries(feedback).filter(([, v]) => v === 1).map(([k]) => k);
       const disliked = Object.entries(feedback).filter(([, v]) => v === -1).map(([k]) => k);
-      const { data, error } = await supabase.functions.invoke("recommend-anti-shelf", {
+      const { data, error } = await supabase.functions.invoke(pinnedFunction("recommend-anti-shelf"), {
         body: {
           mode: m,
           force,

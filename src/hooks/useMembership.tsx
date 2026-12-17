@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { track } from "@/lib/track";
 import { MembershipDialog, type MembershipReason } from "@/components/MembershipDialog";
+import { pinnedFunction } from "@/lib/functions-url";
 
 /**
  * NovelViz Membership (2026-11-18): EUR 2.20 a month, unlocks My Notes and
@@ -154,7 +155,7 @@ export const MembershipProvider = ({ children }: { children: ReactNode }) => {
   const goTo = useCallback(async (action: "checkout" | "portal") => {
     setBusy(true);
     try {
-      const { data, error } = await supabase.functions.invoke("membership", {
+      const { data, error } = await supabase.functions.invoke(pinnedFunction("membership"), {
         body: { action, return_path: window.location.pathname + window.location.search },
         signal: AbortSignal.timeout(15_000),
       });

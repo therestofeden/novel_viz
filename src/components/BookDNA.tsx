@@ -25,6 +25,7 @@ import { GlyphPlate } from "@/components/GlyphPlate";
 import { GLYPH_BOX, OPEN_DNA_EVENT, R_MAX, bookInk, glyphSource, spokePath } from "@/lib/dna-glyph";
 import { ease } from "@/lib/motion";
 import { track } from "@/lib/track";
+import { pinnedFunction } from "@/lib/functions-url";
 
 // Widened to `string`: supabase-js's typed select parser trips TS2589 on a
 // JSON-path alias.
@@ -239,7 +240,7 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
       const geminiKey: string | undefined =
         (session?.user?.user_metadata?.gemini_key as string | undefined) ?? undefined;
 
-      const res = await supabase.functions.invoke("recommend-by-dna", {
+      const res = await supabase.functions.invoke(pinnedFunction("recommend-by-dna"), {
         body: {
           title: analysis.title,
           author: analysis.author,

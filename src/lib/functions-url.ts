@@ -24,3 +24,16 @@ export function functionUrl(name: string, params?: Record<string, string | numbe
   if (FUNCTION_REGION) url.searchParams.set("forceFunctionRegion", FUNCTION_REGION);
   return url.toString();
 }
+
+/**
+ * Function name for `supabase.functions.invoke()` that pins the call to the
+ * DB region. supabase-js builds the URL as `new URL(`${base}/${name}`)`, so a
+ * query string in the name survives. We do NOT use invoke's `region` option:
+ * it also sends an `x-region` header, which is not in our CORS allow-headers
+ * and would fail the browser preflight on every pinned call.
+ */
+export function pinnedFunction(name: string): string {
+  return FUNCTION_REGION
+    ? `${name}?forceFunctionRegion=${encodeURIComponent(FUNCTION_REGION)}`
+    : name;
+}

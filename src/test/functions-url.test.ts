@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { functionUrl, FUNCTION_REGION } from "@/lib/functions-url";
+import { functionUrl, FUNCTION_REGION, pinnedFunction } from "@/lib/functions-url";
 
 describe("functionUrl", () => {
   it("pins to the DB region by default", () => {
@@ -13,6 +13,14 @@ describe("functionUrl", () => {
     const u = new URL(functionUrl("search-books", { q, limit: 8 }));
     expect(u.searchParams.get("q")).toBe(q);
     expect(u.searchParams.get("limit")).toBe("8");
+    expect(u.searchParams.get("forceFunctionRegion")).toBe("eu-west-1");
+  });
+});
+
+describe("pinnedFunction", () => {
+  it("survives supabase-js URL construction with the region param", () => {
+    const u = new URL(`https://x.supabase.co/functions/v1/${pinnedFunction("membership")}`);
+    expect(u.pathname).toBe("/functions/v1/membership");
     expect(u.searchParams.get("forceFunctionRegion")).toBe("eu-west-1");
   });
 });
