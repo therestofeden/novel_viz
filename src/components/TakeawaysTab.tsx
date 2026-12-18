@@ -110,9 +110,9 @@ export function TakeawaysTab({ analysis, cacheKey }: Props) {
         .maybeSingle();
       if (!data) return;
       if (data.questions && Array.isArray(data.questions) && data.questions.length > 0) {
-        setQuestions(data.questions as TakeawayQuestion[]);
+        setQuestions(data.questions as unknown as TakeawayQuestion[]);
         if (data.answers && Array.isArray(data.answers)) {
-          setAnswers(data.answers as TakeawayAnswer[]);
+          setAnswers(data.answers as unknown as TakeawayAnswer[]);
         }
         if (data.free_notes) setFreeNotes(data.free_notes);
         if (data.takeaways && data.status === "complete") {
@@ -121,9 +121,9 @@ export function TakeawaysTab({ analysis, cacheKey }: Props) {
         } else if (data.questions.length > 0) {
           // Resume answering
           const answered = new Set(
-            (data.answers as TakeawayAnswer[] ?? []).map((a) => a.questionId),
+            ((data.answers ?? []) as unknown as TakeawayAnswer[]).map((a) => a.questionId),
           );
-          const nextUnanswered = (data.questions as TakeawayQuestion[]).findIndex(
+          const nextUnanswered = (data.questions as unknown as TakeawayQuestion[]).findIndex(
             (q) => !answered.has(q.id),
           );
           setCurrentQ(nextUnanswered === -1 ? data.questions.length : nextUnanswered);

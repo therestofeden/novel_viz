@@ -1357,11 +1357,9 @@ Deno.serve(async (req) => {
       // wrapped — see health/index.ts's 2026-09-19 note for why the bare
       // builder's .catch() is a deno-check-only type error.
       Promise.resolve(
-        supabase
-          .from("novel_analyses")
-          .update({ hit_count: (cached.hit_count ?? 0) + 1, last_accessed_at: new Date().toISOString() })
-          .eq("id", cached.id),
-      ).then(() => {}).catch((e: unknown) => console.error("hit bump error:", e));
+        // Atomic +1 (migration 20261218090000); no lost updates under concurrency.
+        supabase.rpc("bump_analysis_hit", { p_id: cached.id }),
+      ).then(({ error }) => { if (error) console.error("hit bump rpc error:", error.message); }).catch((e: unknown) => console.error("hit bump error:", e));
 
       // If slug is missing on this row (alias row), compute it from the title.
       const cachedSlug = cached.slug ?? (cached.title ? slugify(cached.title) : null);
@@ -1391,11 +1389,9 @@ Deno.serve(async (req) => {
     const aliasHit = Array.isArray(aliasRows) ? aliasRows[0] : null;
     if (aliasHit?.analysis && isAdequate(aliasHit.analysis as Analysis)) {
       Promise.resolve(
-        supabase
-          .from("novel_analyses")
-          .update({ hit_count: (aliasHit.hit_count ?? 0) + 1, last_accessed_at: new Date().toISOString() })
-          .eq("id", aliasHit.id),
-      ).then(() => {}).catch((e: unknown) => console.error("alias hit bump error:", e));
+        // Atomic +1 (migration 20261218090000); no lost updates under concurrency.
+        supabase.rpc("bump_analysis_hit", { p_id: aliasHit.id }),
+      ).then(({ error }) => { if (error) console.error("hit bump rpc error:", error.message); }).catch((e: unknown) => console.error("alias hit bump error:", e));
       const aliasSlug = aliasHit.slug ?? (aliasHit.title ? slugify(aliasHit.title) : null);
       const sseBody = [
         sseFrame("status", { text: "Found in library — restoring instantly." }),
@@ -1454,11 +1450,9 @@ Deno.serve(async (req) => {
     if (cached?.analysis && isAdequate(cached.analysis as Analysis)) {
       // Promise.resolve()-wrapped — see health/index.ts's 2026-09-19 note.
       Promise.resolve(
-        supabase
-          .from("novel_analyses")
-          .update({ hit_count: (cached.hit_count ?? 0) + 1, last_accessed_at: new Date().toISOString() })
-          .eq("id", cached.id),
-      ).then(() => {}).catch(() => {});
+        // Atomic +1 (migration 20261218090000); no lost updates under concurrency.
+        supabase.rpc("bump_analysis_hit", { p_id: cached.id }),
+      ).then(({ error }) => { if (error) console.error("hit bump rpc error:", error.message); }).catch(() => {});
 
       const cachedSlug = cached.slug ?? (cached.title ? slugify(cached.title) : null);
       const sseBody = [

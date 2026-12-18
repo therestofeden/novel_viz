@@ -145,16 +145,10 @@ const BookPage = () => {
         setView(normalized.bookType === "nonfiction" ? "ideas" : "network");
         setLoadState("found");
 
-        // Bump hit_count + last_accessed_at asynchronously — never block render.
-        supabase
-          .from("novel_analyses")
-          .update({
-            hit_count: (data.hit_count ?? 0) + 1,
-            last_accessed_at: new Date().toISOString(),
-          })
-          .eq("id", (data as any).id)
-          .then(() => {})
-          .catch((e: unknown) => console.error("hit bump error:", e));
+        // No client-side hit bump: client roles are SELECT-only on
+        // novel_analyses (20261214100000), so that PATCH failed with 42501 on
+        // every view. Popularity is counted server-side by analyze-novel via
+        // the service-role-only bump_analysis_hit RPC (20261218090000).
       });
   }, [slug]);
 
