@@ -92,14 +92,17 @@ export function BookHero({
             " row-start-1 flex min-w-0 flex-col gap-2 self-center md:row-start-2 md:gap-4 md:self-end"
           }
         >
-          <div className="flex items-end gap-4">
+          {/* Phones: the cover sits above the author line (side by side it
+              squeezed the narrow column beside the glyph to one word per
+              line). md+: cover beside the text, as before. */}
+          <div className="flex flex-col items-start gap-3 md:flex-row md:items-end md:gap-4">
             <CoverPlate
               coverUrl={coverUrl}
               title={analysis.title}
               author={analysis.author}
               // 2026-12-20 (Stefano): bigger and more prominent. It was 88 px and
               // hidden on phones; now it shows everywhere, and grows with the viewport.
-              className="w-[64px] flex-none shadow-[4px_4px_0_0_hsl(var(--foreground)/0.25)] md:w-[136px] lg:w-[160px]"
+              className="w-[96px] flex-none shadow-[4px_4px_0_0_hsl(var(--foreground)/0.25)] md:w-[136px] lg:w-[160px]"
               fallback={<GlyphPlate analysis={analysis} titleClassName="text-[11px] md:text-sm" />}
             />
             <div className="flex min-w-0 flex-col gap-1 md:gap-1.5">
