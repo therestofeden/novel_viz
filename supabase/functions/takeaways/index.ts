@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { geminiFetchWithFallback, MODEL, GEMINI_FAILURE_REASON_HEADER, describeGeminiFailure } from "../_shared/gemini.ts";
 import { buildCorsHeaders } from "../_shared/cors.ts";
-import { raceRateLimitCount } from "../_shared/rate-limit.ts";
+import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
 
@@ -388,42 +388,25 @@ Deno.serve(async (req) => {
     // helper (name predates this use) — reused here to hash the user's UUID
     // into its own counter bucket under a distinct route key.
     const userIdHash = await hashIp(user.id);
-    try {
-      const [ipCount, userCount] = await Promise.all([
-        raceRateLimitCount(supabase.rpc("count_recent_events", {
-          p_ip_hash: ipHash,
-          p_route: ROUTE,
-          p_window_seconds: 3600,
-          p_prefetch_only: false,
-        })),
-        raceRateLimitCount(supabase.rpc("count_recent_events", {
-          p_ip_hash: userIdHash,
-          p_route: `${ROUTE}:user`,
-          p_window_seconds: 3600,
-          p_prefetch_only: false,
-        })),
-      ]);
-      if (
-        (typeof ipCount === "number" && ipCount >= RATE_LIMIT) ||
-        (typeof userCount === "number" && userCount >= RATE_LIMIT)
-      ) {
-        return new Response(
-          JSON.stringify({ error: "Too many requests. Try again in an hour, or add your own Gemini key via the API Key button." }),
-          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": "3600" } },
-        );
-      }
-    } catch { /* fail open — don't block legitimate users if the rate DB is unavailable */ }
-
-    // Log both events fire-and-forget; counters are eventually consistent.
-    // Wrapped in Promise.resolve() before .then/.catch — see health/
-    // index.ts's 2026-09-19 note for why the bare builder's .catch() is a
-    // deno-check-only type error (harmless at runtime either way).
-    Promise.resolve(
-      supabase.from("rate_limit_events").insert({ ip_hash: ipHash, route: ROUTE, is_prefetch: false }),
-    ).then(() => {}).catch(() => {});
-    Promise.resolve(
-      supabase.from("rate_limit_events").insert({ ip_hash: userIdHash, route: `${ROUTE}:user`, is_prefetch: false }),
-    ).then(() => {}).catch(() => {});
+    // 2026-12-20: atomic lock + count + record per bucket (rate_limit_hit)
+    // instead of count-then-fire-and-forget-insert, which a parallel burst
+    // could race past. Fails open (null) on RPC error/timeout, as before.
+    // If one bucket allows and the other denies, the allowed bucket keeps
+    // its event — an over-count only on the reject path, never an under-count.
+    const [ipHit, userHit] = await Promise.all([
+      raceRateLimitHit(supabase.rpc("rate_limit_hit", {
+        p_ip_hash: ipHash, p_route: ROUTE, p_is_prefetch: false, p_hour_limit: RATE_LIMIT,
+      })),
+      raceRateLimitHit(supabase.rpc("rate_limit_hit", {
+        p_ip_hash: userIdHash, p_route: `${ROUTE}:user`, p_is_prefetch: false, p_hour_limit: RATE_LIMIT,
+      })),
+    ]);
+    if ((ipHit && !ipHit.allowed) || (userHit && !userHit.allowed)) {
+      return new Response(
+        JSON.stringify({ error: "Too many requests. Try again in an hour, or add your own Gemini key via the API Key button." }),
+        { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": "3600" } },
+      );
+    }
   }
 
   // ── Phase: questions ───────────────────────────────────────────────────────

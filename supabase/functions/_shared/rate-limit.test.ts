@@ -13,6 +13,7 @@ import {
   _resetRateLimitWarmth,
   COLD_TIMEOUT_MS,
   raceRateLimitCount,
+  raceRateLimitHit,
   WARM_TIMEOUT_MS,
 } from "./rate-limit.ts";
 
@@ -115,4 +116,29 @@ Deno.test("raceRateLimitCount - cold isolate still fails open on a real hang", a
   if (elapsed > COLD_TIMEOUT_MS + 1000) {
     throw new Error(`cold budget not enforced (${elapsed}ms)`);
   }
+});
+
+Deno.test("raceRateLimitHit - returns allowed payload", async () => {
+  const rpc = Promise.resolve({ data: { allowed: true, reason: null, hour: 1, day: 1 }, error: null });
+  assertEquals(await raceRateLimitHit(rpc, 800), { allowed: true, reason: null, hour: 1, day: 1 });
+});
+
+Deno.test("raceRateLimitHit - returns denied payload with reason", async () => {
+  const rpc = Promise.resolve({ data: { allowed: false, reason: "day", hour: 4, day: 100 }, error: null });
+  assertEquals(await raceRateLimitHit(rpc, 800), { allowed: false, reason: "day", hour: 4, day: 100 });
+});
+
+Deno.test("raceRateLimitHit - fails open on RPC error and on malformed payload", async () => {
+  assertEquals(await raceRateLimitHit(Promise.resolve({ data: null, error: { message: "x" } }), 800), null);
+  assertEquals(await raceRateLimitHit(Promise.resolve({ data: { hour: 1 }, error: null }), 800), null);
+});
+
+Deno.test("raceRateLimitHit - fails open when the RPC hangs past the timeout", async () => {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<{ data: unknown; error: unknown }>((r) => {
+    t = setTimeout(() => r({ data: { allowed: false, reason: "hour", hour: 99, day: null }, error: null }), 200);
+  });
+  assertEquals(await raceRateLimitHit(slow, 20), null);
+  await slow;
+  if (t !== undefined) clearTimeout(t);
 });

@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { geminiFetchWithFallback, MODEL, GEMINI_BASE, MODEL_FALLBACKS, recordGeminiSpend, GEMINI_FAILURE_REASON_HEADER, describeGeminiFailure } from "../_shared/gemini.ts";
 import { buildCorsHeaders } from "../_shared/cors.ts";
-import { raceRateLimitCount } from "../_shared/rate-limit.ts";
+import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
 import { DISCOVERY_GUARDRAIL_PROMPT, guardRecommendation } from "../_shared/guardrails.ts";
@@ -1497,44 +1497,27 @@ Deno.serve(async (req) => {
 
   if (!isInternalSeed) {
     try {
-      if (isPrefetch) {
-        const count = await raceRateLimitCount(supabase.rpc("count_recent_events", {
-          p_ip_hash: ipHash, p_route: route, p_window_seconds: 3600, p_prefetch_only: true,
-        }));
-        if ((count ?? 0) >= LIMITS.prefetchPerHour) {
-          return new Response(
-            JSON.stringify({ error: "Prefetch rate limit reached." }),
-            { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": "60" } },
-          );
-        }
-      } else {
-        const [hourCount, dayCount] = await Promise.all([
-          raceRateLimitCount(supabase.rpc("count_recent_events", {
-            p_ip_hash: ipHash, p_route: route, p_window_seconds: 3600, p_prefetch_only: false,
-          })),
-          raceRateLimitCount(supabase.rpc("count_recent_events", {
-            p_ip_hash: ipHash, p_route: route, p_window_seconds: 86400, p_prefetch_only: false,
-          })),
-        ]);
-        if ((hourCount ?? 0) >= LIMITS.realPerHour) {
-          return new Response(
-            JSON.stringify({ error: "You're reading fast! Please wait a minute before requesting another analysis." }),
-            { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": "120" } },
-          );
-        }
-        if ((dayCount ?? 0) >= LIMITS.realPerDay) {
-          return new Response(
-            JSON.stringify({ error: "Daily analysis limit reached. Please try again tomorrow." }),
-            { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": "3600" } },
-          );
-        }
+      // 2026-12-20: one atomic RPC (lock + count + record) instead of
+      // count-then-insert, which a parallel burst could race straight past.
+      const hit = await raceRateLimitHit(supabase.rpc("rate_limit_hit", {
+        p_ip_hash: ipHash,
+        p_route: route,
+        p_is_prefetch: isPrefetch,
+        p_hour_limit: isPrefetch ? LIMITS.prefetchPerHour : LIMITS.realPerHour,
+        p_day_limit: isPrefetch ? null : LIMITS.realPerDay,
+      }));
+      if (hit && !hit.allowed) {
+        const msg = isPrefetch
+          ? "Prefetch rate limit reached."
+          : hit.reason === "day"
+          ? "Daily analysis limit reached. Please try again tomorrow."
+          : "You're reading fast! Please wait a minute before requesting another analysis.";
+        const retry = isPrefetch ? "60" : hit.reason === "day" ? "3600" : "120";
+        return new Response(
+          JSON.stringify({ error: msg }),
+          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": retry } },
+        );
       }
-
-      // Log this request (fire-and-forget — never block on the log write).
-      supabase
-        .from("rate_limit_events")
-        .insert({ ip_hash: ipHash, route, is_prefetch: isPrefetch })
-        .then(() => {}, (e: any) => console.error("rl insert error:", e));
 
       // Opportunistic cleanup ~1% of requests — keeps the table small forever, no cron needed.
       if (Math.random() < 0.01) {
