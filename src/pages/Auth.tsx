@@ -33,7 +33,7 @@ const Auth = () => {
     setSubmitting(true);
     try {
       if (mode === "signup") {
-        const { error } = await supabase.auth.signUp({
+        const { data, error } = await supabase.auth.signUp({
           email,
           password,
           options: {
@@ -43,7 +43,9 @@ const Auth = () => {
         });
         if (error) throw error;
         track("signup", { method: "email" });
-        toast.success("Check your email to confirm your account.");
+        // With "Confirm email" off, signUp returns a session at once and the
+        // effect above redirects; only ask for confirmation when it's needed.
+        toast.success(data.session ? "Welcome to NovelViz." : "Check your email to confirm your account.");
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
