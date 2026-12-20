@@ -1,9 +1,11 @@
 import { FeedbackButton } from "@/components/FeedbackButton";
-import { useEffect, useMemo, useState, lazy, Suspense } from "react";
+import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeftRight, Loader2, LogOut, Sparkles, Trash2, BadgeCheck } from "lucide-react";
 import { NovelVizLogo } from "@/components/NovelVizLogo";
 import { toast } from "sonner";
+import { track } from "@/lib/track";
+import { cn } from "@/lib/utils";
 
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -17,14 +19,13 @@ import { RatingDistributionSkeleton } from "@/components/RatingDistributionSkele
 // asset in the build and this chart renders below the constellation, so
 // it must not gate the shelf list from painting.
 const RatingDistribution = lazy(() => import("@/components/RatingDistribution"));
-import { STATUS_WORD } from "@/components/ShelfChip";
+import { ReadingStatusControl, STATUS_ORDER, STATUS_WORD, statusPatch, type ReadingStatus } from "@/components/ReadingStatusControl";
 import { Shelf3D, ShelfReadingRoom } from "@/components/Shelf3D";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { glyphSource } from "@/lib/dna-glyph";
 import type { NovelAnalysis } from "@/lib/novel-types";
 import { GLYPH_SELECT, shelfToggleClass, type Shelf3DBook } from "@/lib/shelf3d";
 
-type ReadingStatus = "want" | "reading" | "finished";
 
 type ShelfBook = {
   id: string;
@@ -55,7 +56,18 @@ const Shelf = () => {
   const [slugByCacheKey, setSlugByCacheKey] = useState<Map<string, string>>(new Map());
   // cache_key -> glyph-only analysis, for the 3D shelf's spines and covers.
   const [glyphByCacheKey, setGlyphByCacheKey] = useState<Map<string, NovelAnalysis>>(new Map());
-  const [filter, setFilter] = useState<"all" | ReadingStatus>("all");
+  const [filter, setFilterState] = useState<"all" | ReadingStatus>("all");
+  // Books whose status was changed under the current filter stay visible until
+  // the filter changes. Otherwise the book would vanish from under the control
+  // the reader just used, and focus would land on another book (a11y review 2026-12-20, O1).
+  const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
+  const setFilter = (f: "all" | ReadingStatus) => {
+    setFilterState(f);
+    setPinnedIds(new Set());
+  };
+  // Latest write number per row; a response that isn't the latest is ignored.
+  const statusSeq = useRef(new Map<string, number>());
+  const [announce, setAnnounce] = useState("");
 
   useEffect(() => {
     if (!loading && !session) navigate("/auth?next=/shelf", { replace: true });
@@ -203,28 +215,53 @@ const Shelf = () => {
     }
   };
 
-  const cycleStatus = async (book: ShelfBook) => {
-    const order: ReadingStatus[] = ["want", "reading", "finished"];
-    const next = order[(order.indexOf(book.status) + 1) % order.length];
-    const started_at =
-      next === "reading" ? (book.started_at ?? new Date().toISOString())
-      : next === "want" ? null
-      : book.started_at;
-    const finished_at = next === "finished" ? new Date().toISOString() : null;
-    // A rating only makes sense on a finished book — the DB enforces this
-    // (CHECK constraint + trigger, see 20260715120000 migration) but we
-    // clear it optimistically here too so the UI doesn't show a stale
-    // rating for the instant before the round-trip confirms it.
-    const rating = next === "finished" ? book.rating : null;
-    const prev = books;
-    setBooks((bs) => bs.map((b) => (b.id === book.id ? { ...b, status: next, started_at, finished_at, rating } : b)));
-    const { error } = await supabase
-      .from("shelf_books")
-      .update({ status: next, started_at, finished_at, rating })
-      .eq("id", book.id);
+  type StatusFields = Pick<ShelfBook, "status" | "started_at" | "finished_at" | "rating">;
+  const pickStatus = (b: ShelfBook): StatusFields => ({
+    status: b.status,
+    started_at: b.started_at,
+    finished_at: b.finished_at,
+    rating: b.rating,
+  });
+
+  // Write the status fields for one row optimistically. On error, roll back
+  // only that row (not the whole list, which could undo a concurrent rating
+  // change). Returns true if this write landed and is still the latest one.
+  const writeStatus = async (id: string, prev: StatusFields, next: StatusFields, title: string): Promise<boolean> => {
+    const mine = (statusSeq.current.get(id) ?? 0) + 1;
+    statusSeq.current.set(id, mine);
+    setBooks((bs) => bs.map((b) => (b.id === id ? { ...b, ...next } : b)));
+    const { error } = await supabase.from("shelf_books").update(next).eq("id", id);
+    if (statusSeq.current.get(id) !== mine) return false;
     if (error) {
-      setBooks(prev);
+      setBooks((bs) => bs.map((b) => (b.id === id ? { ...b, ...prev } : b)));
+      setAnnounce(`Couldn't save. ${title} is still ${STATUS_WORD[prev.status]}.`);
       toast.error("Couldn't update status");
+      return false;
+    }
+    return true;
+  };
+
+  const changeStatus = async (book: ShelfBook, nextStatus: ReadingStatus) => {
+    if (nextStatus === book.status) return;
+    const prev = pickStatus(book);
+    const next = statusPatch(prev, nextStatus);
+    if (filter !== "all") setPinnedIds((p) => new Set(p).add(book.id));
+    setAnnounce(`${book.title}: ${STATUS_WORD[nextStatus]}`);
+    const ok = await writeStatus(book.id, prev, next, book.title);
+    if (!ok) return;
+    track("status_set", { status: nextStatus });
+    // Leaving Read clears the rating and dates (DB rule). Offer a way back.
+    if (prev.rating != null && next.rating == null) {
+      toast(`Rating ${prev.rating}/10 removed`, {
+        description: `${book.title} is now ${STATUS_WORD[nextStatus]}.`,
+        action: {
+          label: "Undo",
+          onClick: async () => {
+            if (await writeStatus(book.id, next, prev, book.title))
+              setAnnounce(`${book.title}: ${STATUS_WORD[prev.status]}, rating restored`);
+          },
+        },
+      });
     }
   };
 
@@ -243,7 +280,7 @@ const Shelf = () => {
   const shelfBooks = useMemo<Shelf3DBook[]>(
     () =>
       books
-        .filter((b) => filter === "all" || b.status === filter)
+        .filter((b) => filter === "all" || b.status === filter || pinnedIds.has(b.id))
         .map((b) => ({
           key: b.id,
           title: b.title,
@@ -253,14 +290,9 @@ const Shelf = () => {
           glyph: glyphByCacheKey.get(b.cache_key) ?? null,
           recency: Date.parse(b.added_at) || 0,
         })),
-    [books, filter, glyphByCacheKey],
+    [books, filter, pinnedIds, glyphByCacheKey],
   );
   const statusCount = (s: "all" | ReadingStatus) => (s === "all" ? books.length : books.filter((b) => b.status === s).length);
-  const NEXT_ACTION: Record<ReadingStatus, string> = {
-    want: "Start reading",
-    reading: "Mark as read",
-    finished: "Move to want to read",
-  };
   const fmtDate = (iso: string, withDay: boolean) =>
     new Date(iso).toLocaleDateString(undefined, withDay ? { month: "short", day: "numeric" } : { month: "short", year: "numeric" });
 
@@ -274,6 +306,9 @@ const Shelf = () => {
 
   return (
     <div className="min-h-screen bg-background">
+      <span role="status" aria-live="polite" className="sr-only">
+        {announce}
+      </span>
       {/* Dateline strip */}
       <div className="dateline-strip">
         <span>NovelViz</span>
@@ -385,7 +420,7 @@ const Shelf = () => {
                   const b = byId.get(sb.key);
                   if (b) openBook(b.cache_key, b.title);
                 }}
-                toolbar={(["all", "reading", "want", "finished"] as const).map((f) => (
+                toolbar={(["all", ...STATUS_ORDER] as const).map((f) => (
                   <button
                     key={f}
                     type="button"
@@ -394,7 +429,9 @@ const Shelf = () => {
                     className={shelfToggleClass(filter === f)}
                   >
                     {f === "all" ? "All" : STATUS_WORD[f]}
-                    <span className="tabular-nums opacity-60">{statusCount(f)}</span>
+                    <span className={cn("tabular-nums", filter === f ? "text-background/80" : "text-muted-foreground")}>
+                      {statusCount(f)}
+                    </span>
                   </button>
                 ))}
                 empty={
@@ -413,6 +450,7 @@ const Shelf = () => {
                         : "";
                   return (
                     <ShelfReadingRoom
+                      key={b.id}
                       book={sb}
                       eyebrow={`${STATUS_WORD[b.status]}${when}`}
                       badges={
@@ -432,18 +470,12 @@ const Shelf = () => {
                       >
                         Open book page
                       </Link>
-                      <button
-                        type="button"
-                        onClick={() => cycleStatus(b)}
-                        className="inline-flex h-11 items-center border border-foreground px-4 text-[15px] hover:bg-foreground/[0.05]"
-                      >
-                        {NEXT_ACTION[b.status]}
-                      </button>
+                      <ReadingStatusControl value={b.status} onChange={(s) => changeStatus(b, s)} title={b.title} />
                       {b.status === "finished" && <RatingControl value={b.rating} onChange={(r) => setRating(b, r)} />}
                       <button
                         type="button"
                         onClick={() => removeBook(b.id)}
-                        className="ml-auto inline-flex h-11 items-center gap-1.5 px-2 text-sm text-foreground/60 hover:text-destructive"
+                        className="ml-auto inline-flex h-11 items-center gap-1.5 px-2 text-sm text-muted-foreground hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                         aria-label={`Remove ${b.title} from your shelf`}
                       >
                         <Trash2 className="h-3.5 w-3.5" /> Remove

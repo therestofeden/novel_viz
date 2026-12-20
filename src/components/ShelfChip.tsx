@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { BookmarkPlus, Library, Loader2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { BookmarkPlus, Library, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { supabase } from "@/integrations/supabase/client";
@@ -8,9 +8,16 @@ import { track } from "@/lib/track";
 import { useAuth } from "@/hooks/useAuth";
 import { RatingControl } from "@/components/RatingControl";
 import { NovelAnalysis } from "@/lib/novel-types";
-import { cn, normalizeForSearch } from "@/lib/utils";
+import { normalizeForSearch } from "@/lib/utils";
+import {
+  ReadingStatusControl,
+  STATUS_WORD,
+  statusPatch,
+  type ReadingStatus,
+} from "@/components/ReadingStatusControl";
 
-type ReadingStatus = "want" | "reading" | "finished";
+// Kept as a re-export for older imports. The source of truth is ReadingStatusControl.
+export { STATUS_WORD };
 
 type ShelfRow = {
   id: string;
@@ -68,39 +75,26 @@ interface Props {
   cacheKey: string | null;
 }
 
-// Reading-status word choices — shared with Shelf.tsx's list view (imports
-// STATUS_WORD) so the label can never drift between the two places a status
-// is shown, the way "Finished" vs a separately-hardcoded copy once could.
-export const STATUS_WORD: Record<ReadingStatus, string> = {
-  want: "Want to read",
-  reading: "Reading",
-  finished: "Read",
-};
-
-const STATUS_LABEL: Record<ReadingStatus, string> = {
-  want: `○ ${STATUS_WORD.want}`,
-  reading: `● ${STATUS_WORD.reading}`,
-  finished: `✓ ${STATUS_WORD.finished}`,
-};
-
 /**
  * Shelf chip: shown on an analysed book.
- * - Signed-out → "Save to shelf" (routes to /auth?next=/)
- * - Signed-in & not saved → explicit three-way choice — "○ Want to read" /
- *   "● Reading" / "✓ Read" — always writes status/started_at/finished_at
- *   explicitly (see the 2026-07-22 note on addToShelf: never rely on the
- *   shelf_books.status column default). Each button is filled with the
- *   same color its status pill uses once saved (bg-card / bg-accent /
- *   bg-primary) — added 2026-07-22 so the choice visually previews the
- *   state it leads to instead of three identically-styled buttons.
- * - Signed-in & saved → status cycle (want → reading → finished) + 0–10
- *   rating (once finished) + shelf link + remove.
+ * - Signed-out → "Save to shelf" (routes to /auth, then back to this page)
+ * - Signed-in → the shared ReadingStatusControl (radiogroup). Nothing is
+ *   checked until the book is saved, and picking an option adds it. Once it's
+ *   saved, picking another option changes the status directly (no cycling).
+ *   Then come the 0–10 rating (Read only), the shelf link and remove.
  */
 export const ShelfChip = ({ analysis, cacheKey }: Props) => {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [row, setRow] = useState<ShelfRow | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<ReadingStatus | null>(null);
+  // Polite live-region text. Status changes are announced here because the
+  // focused radio's own name doesn't change.
+  const [announce, setAnnounce] = useState("");
+  // Each status write gets a number; a response that isn't the latest one is ignored.
+  const writeSeq = useRef(0);
   const [shelfId, setShelfId] = useState<string | null>(null);
 
   // Look up the user's default shelf and this book's row on it
@@ -165,7 +159,7 @@ export const ShelfChip = ({ analysis, cacheKey }: Props) => {
   const addToShelf = async (status: ReadingStatus) => {
     if (authLoading) return;
     if (!user) {
-      navigate("/auth?next=/");
+      navigate(`/auth?next=${encodeURIComponent(location.pathname + location.search)}`);
       return;
     }
     if (!cacheKey || !shelfId) {
@@ -173,6 +167,7 @@ export const ShelfChip = ({ analysis, cacheKey }: Props) => {
       return;
     }
     setBusy(true);
+    setPending(status);
     const now = new Date().toISOString();
     try {
       const { data: inserted, error } = await supabase
@@ -192,15 +187,13 @@ export const ShelfChip = ({ analysis, cacheKey }: Props) => {
       if (error) throw error;
       setRow((inserted as ShelfRow | null) ?? null);
       track("shelf_add", { status });
-      toast.success(
-        status === "finished" ? "Added — marked as read"
-        : status === "reading" ? "Added — now reading"
-        : "Added to your shelf",
-      );
+      setAnnounce(`${analysis.title} added to your shelf as ${STATUS_WORD[status]}`);
+      toast.success(`Added to your shelf · ${STATUS_WORD[status]}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't update shelf");
     } finally {
       setBusy(false);
+      setPending(null);
     }
   };
 
@@ -249,29 +242,46 @@ export const ShelfChip = ({ analysis, cacheKey }: Props) => {
     }
   };
 
-  const cycleStatus = async () => {
-    if (!row) return;
-    const order: ReadingStatus[] = ["want", "reading", "finished"];
-    const next = order[(order.indexOf(row.status) + 1) % order.length];
-    const started_at =
-      next === "reading" ? (row.started_at ?? new Date().toISOString())
-      : next === "want" ? null
-      : row.started_at;
-    const finished_at = next === "finished" ? new Date().toISOString() : null;
-    // A rating only makes sense on a finished book — the DB enforces this
-    // (CHECK constraint + trigger, see 20260715120000 migration) but we
-    // clear it optimistically here too so the UI doesn't show a stale
-    // rating for the instant before the round-trip confirms it.
-    const rating = next === "finished" ? row.rating : null;
-    const prev = row;
-    setRow({ ...row, status: next, started_at, finished_at, rating });
+  // Write `next` over `prev` optimistically. On error, roll this row back.
+  // Returns true if this write landed and is still the latest one.
+  const writeStatus = async (prev: ShelfRow, next: ShelfRow): Promise<boolean> => {
+    const mine = ++writeSeq.current;
+    setRow(next);
+    const { status, started_at, finished_at, rating } = next;
     const { error } = await supabase
       .from("shelf_books")
-      .update({ status: next, started_at, finished_at, rating })
-      .eq("id", row.id);
+      .update({ status, started_at, finished_at, rating })
+      .eq("id", next.id);
+    if (mine !== writeSeq.current) return false;
     if (error) {
       setRow(prev);
+      setAnnounce(`Couldn't save. ${analysis.title} is still ${STATUS_WORD[prev.status]}.`);
       toast.error("Couldn't update status");
+      return false;
+    }
+    return true;
+  };
+
+  const changeStatus = async (nextStatus: ReadingStatus) => {
+    if (!row || nextStatus === row.status) return;
+    const prev = row;
+    const next: ShelfRow = { ...row, ...statusPatch(row, nextStatus) };
+    setAnnounce(`${analysis.title}: ${STATUS_WORD[nextStatus]}`);
+    const ok = await writeStatus(prev, next);
+    if (!ok) return;
+    track("status_set", { status: nextStatus });
+    // Leaving Read clears the rating and dates (DB rule). Offer a way back
+    // instead of losing them silently.
+    if (prev.rating != null && next.rating == null) {
+      toast(`Rating ${prev.rating}/10 removed`, {
+        description: `${analysis.title} is now ${STATUS_WORD[nextStatus]}.`,
+        action: {
+          label: "Undo",
+          onClick: async () => {
+            if (await writeStatus(next, prev)) setAnnounce(`${analysis.title}: ${STATUS_WORD[prev.status]}, rating restored`);
+          },
+        },
+      });
     }
   };
 
@@ -288,102 +298,63 @@ export const ShelfChip = ({ analysis, cacheKey }: Props) => {
     }
   };
 
-  // ── Not saved: explicit want / reading / read choice + shelf link ────────
-  // Signed-out visitors still get a single "Save to shelf" (routes through
-  // /auth first — there's no shelf to write the choice to yet); signed-in
-  // readers get the real three-way choice right away, ordered to match the
-  // want → reading → finished lifecycle, each filled with the color its
-  // status pill will have the instant it's saved.
-  if (!row) {
+  // Signed out: one "Save to shelf" that goes through /auth and back here.
+  if (!user) {
     return (
       <div className="flex items-stretch border border-foreground">
-        {user ? (
-          <>
-            <button
-              onClick={() => addToShelf("want")}
-              disabled={busy}
-              title="Add to shelf, want to read later"
-              className="meta flex items-center gap-2 bg-card px-3 py-2 transition-colors hover:bg-foreground/10 disabled:opacity-50"
-            >
-              {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <span aria-hidden="true">○</span>} Want to read
-            </button>
-            <button
-              onClick={() => addToShelf("reading")}
-              disabled={busy}
-              title="Add to shelf, currently reading"
-              className="meta flex items-center gap-2 border-l border-foreground bg-accent text-accent-foreground px-3 py-2 transition-colors hover:brightness-90 disabled:opacity-50"
-            >
-              {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <span aria-hidden="true">●</span>} Reading
-            </button>
-            <button
-              onClick={() => addToShelf("finished")}
-              disabled={busy}
-              title="Add to shelf, marked as already read"
-              className="meta flex items-center gap-2 border-l border-foreground bg-primary text-primary-foreground px-3 py-2 transition-colors hover:brightness-90 disabled:opacity-50"
-            >
-              {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <span aria-hidden="true">✓</span>} Read
-            </button>
-          </>
-        ) : (
-          <button
-            onClick={() => addToShelf("want")}
-            disabled={busy}
-            className="meta flex items-center gap-2 bg-card px-3 py-2 transition-colors hover:bg-foreground/10 disabled:opacity-50"
-          >
-            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <BookmarkPlus className="h-3 w-3" />}
-            Save to shelf
-          </button>
-        )}
-        {user && (
-          <Link
-            to="/shelf"
-            className="meta flex items-center gap-1 border-l border-foreground bg-card px-3 py-2 hover:bg-foreground/10"
-            aria-label="Open shelf"
-          >
-            <Library className="h-3 w-3" /> Shelf
-          </Link>
-        )}
+        <button
+          type="button"
+          onClick={() => addToShelf("want")}
+          disabled={busy || authLoading}
+          className="inline-flex h-11 items-center gap-2 bg-card px-4 text-[13px] font-medium transition-colors hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-60 md:h-9"
+        >
+          <BookmarkPlus aria-hidden="true" className="h-4 w-4" />
+          Save to shelf
+        </button>
       </div>
     );
   }
 
-  // ── Saved: status · rating (finished only) · shelf · remove ──────────────
+  const focusRing =
+    "focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+
   return (
-    <div className="flex items-stretch border border-foreground">
-      <button
-        onClick={cycleStatus}
+    <div className="flex flex-wrap items-stretch gap-2">
+      <ReadingStatusControl
+        value={row?.status ?? null}
+        onChange={(s) => (row ? changeStatus(s) : addToShelf(s))}
+        title={analysis.title}
         disabled={busy}
-        title="Click to cycle: want → reading → finished"
-        className={cn(
-          "meta flex items-center gap-2 px-3 py-2 transition-colors disabled:opacity-50",
-          row.status === "finished" && "bg-primary text-primary-foreground transition-colors hover:brightness-90",
-          row.status === "reading" && "bg-accent text-accent-foreground hover:bg-foreground/10",
-          row.status === "want" && "bg-card hover:bg-foreground/10",
-        )}
-      >
-        {STATUS_LABEL[row.status]}
-      </button>
-      {row.status === "finished" && (
-        <div className="flex items-center border-l border-foreground bg-card px-2">
+        pending={pending}
+      />
+      {row?.status === "finished" && (
+        <div className="flex items-center border border-foreground bg-card px-2">
           <RatingControl value={row.rating} onChange={setRating} disabled={busy} className="border-0 px-1" />
         </div>
       )}
-      <Link
-        to="/shelf"
-        className="meta flex items-center gap-1 border-l border-foreground bg-card px-3 py-2 hover:bg-foreground/10"
-        aria-label="Open shelf"
-      >
-        <Library className="h-3 w-3" /> Shelf
-      </Link>
-      <button
-        onClick={removeFromShelf}
-        disabled={busy}
-        aria-label="Remove from shelf"
-        title="Remove from shelf"
-        className="flex items-center border-l border-foreground bg-card px-2 transition-colors hover:bg-destructive hover:text-destructive-foreground disabled:opacity-50"
-      >
-        <X className="h-3 w-3" />
-      </button>
+      <div className="flex items-stretch border border-foreground">
+        <Link
+          to="/shelf"
+          className={`inline-flex h-11 items-center gap-1.5 bg-card px-3 text-[13px] font-medium hover:bg-foreground/10 md:h-9 ${focusRing}`}
+        >
+          <Library aria-hidden="true" className="h-4 w-4" /> Shelf
+        </Link>
+        {row && (
+          <button
+            type="button"
+            onClick={removeFromShelf}
+            disabled={busy}
+            aria-label={`Remove ${analysis.title} from your shelf`}
+            title="Remove from shelf"
+            className={`inline-flex h-11 w-11 items-center justify-center border-l border-foreground bg-card transition-colors hover:bg-destructive hover:text-destructive-foreground disabled:opacity-60 md:h-9 md:w-9 ${focusRing}`}
+          >
+            <X aria-hidden="true" className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+      <span role="status" aria-live="polite" className="sr-only">
+        {announce}
+      </span>
     </div>
   );
 };

@@ -437,7 +437,16 @@ export function Shelf3D({
               </button>
             </div>
           </div>
-          {renderDetail && shown && <div aria-live="polite">{renderDetail(shown)}</div>}
+          {/* Announce only which book is shown. Making the whole panel live
+              re-read the entire card on every edit inside it (a11y review 2026-12-20, R2). */}
+          {renderDetail && shown && (
+            <>
+              <span aria-live="polite" className="sr-only">
+                {[shown.title, shown.author].filter(Boolean).join(", ")}
+              </span>
+              <div>{renderDetail(shown)}</div>
+            </>
+          )}
         </>
       )}
     </div>
