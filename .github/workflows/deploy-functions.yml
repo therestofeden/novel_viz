@@ -19,6 +19,8 @@ on:
       - "supabase/functions/**"
       - "supabase/config.toml"
       - ".github/workflows/deploy-functions.yml"
+      # The guard scripts gate this deploy, so a fix to a guard must retry it.
+      - "scripts/check-*.ts"
   workflow_dispatch:
 
 concurrency:

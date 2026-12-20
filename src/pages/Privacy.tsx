@@ -34,8 +34,8 @@ const Privacy = () => (
             NovelViz is an independent app that helps readers visualise, analyse, and track books.
             We are the data controller for information collected through this app.
             You can reach us at{" "}
-            <a href="mailto:privacy@novelviz.app" className="text-primary hover:underline">
-              privacy@novelviz.app
+            <a href="mailto:stefano.restelli15@gmail.com" className="text-primary hover:underline">
+              stefano.restelli15@gmail.com
             </a>.
           </p>
         </section>
@@ -135,8 +135,8 @@ const Privacy = () => (
             Your account data is retained until you delete your account. Shelf entries and cached
             analyses associated with your account are deleted when your account is deleted. To
             request account deletion, email{" "}
-            <a href="mailto:privacy@novelviz.app" className="text-primary hover:underline">
-              privacy@novelviz.app
+            <a href="mailto:stefano.restelli15@gmail.com" className="text-primary hover:underline">
+              stefano.restelli15@gmail.com
             </a>{" "}
             and we will process your request within 30 days.
           </p>
@@ -148,8 +148,8 @@ const Privacy = () => (
             Depending on your jurisdiction you may have the right to access, correct, port, or
             erase your personal data, and to object to or restrict certain processing. To exercise
             any of these rights, contact us at{" "}
-            <a href="mailto:privacy@novelviz.app" className="text-primary hover:underline">
-              privacy@novelviz.app
+            <a href="mailto:stefano.restelli15@gmail.com" className="text-primary hover:underline">
+              stefano.restelli15@gmail.com
             </a>.
           </p>
         </section>
@@ -176,8 +176,8 @@ const Privacy = () => (
           <h2 className="mb-3 font-sans text-lg font-bold tracking-tight">8. Contact</h2>
           <p>
             Questions or concerns about this policy?{" "}
-            <a href="mailto:privacy@novelviz.app" className="text-primary hover:underline">
-              privacy@novelviz.app
+            <a href="mailto:stefano.restelli15@gmail.com" className="text-primary hover:underline">
+              stefano.restelli15@gmail.com
             </a>
           </p>
         </section>

@@ -42,6 +42,7 @@ const GUARD_TOKENS = [
   "withTimeout(",
   "withTimeoutOrSentinel(",
   "raceRateLimitCount(",
+  "raceRateLimitHit(",
   "Promise.race(",
 ];
 
@@ -213,7 +214,7 @@ async function main() {
     console.error(`  ${rel}:${f.line}: ${f.text}`);
   }
   console.error(
-    `\nGuard with withTimeout(...) / raceRateLimitCount(...) / Promise.race([...]) nearby, or add ` +
+    `\nGuard with withTimeout(...) / raceRateLimitCount(...) / raceRateLimitHit(...) / Promise.race([...]) nearby, or add ` +
       `"// timeout-guard-ignore: <reason>" on the line above if this call is genuinely safe unguarded.`,
   );
   Deno.exit(1);
