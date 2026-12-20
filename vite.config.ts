@@ -17,7 +17,11 @@ export default defineConfig(({ mode }) => ({
     react(),
     mode === "development" && componentTagger(),
     VitePWA({
-      registerType: "autoUpdate",
+      // "prompt" + src/components/UpdatePrompt.tsx (2026-12-20): the new
+      // worker waits until the reader taps Refresh or navigates. Registration
+      // comes from the virtual:pwa-register import there, so no inline
+      // script is injected.
+      registerType: "prompt",
       includeAssets: ["favicon.ico", "apple-touch-icon.png", "icon-192.png", "icon-512.png"],
       manifest: {
         name: "NovelViz",
@@ -58,9 +62,22 @@ export default defineConfig(({ mode }) => ({
         // with the HTML shell, which is what turned a plain 404 into
         // "'text/html' is not a valid JavaScript MIME type".
         cleanupOutdatedCaches: true,
+        // Precache only what a first visit needs. The big lazy chunks (classic
+        // data, charts, markdown) are cached at runtime when actually used,
+        // instead of ~2 MB downloading right after first paint.
+        globIgnores: ["**/classic-*.js", "**/vendor-charts-*.js", "**/vendor-markdown-*.js"],
         navigateFallbackDenylist: [/^\/assets\//, /^\/api\//, /^\/og(?:\/|$)/, /^\/sw\.js$/],
         // Cache Google Fonts and app shell; everything else network-first
         runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.origin === self.location.origin && url.pathname.startsWith("/assets/"),
+            handler: "CacheFirst",
+            options: {
+              cacheName: "nv-assets",
+              expiration: { maxEntries: 120, maxAgeSeconds: 60 * 60 * 24 * 30 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: "CacheFirst",

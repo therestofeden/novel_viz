@@ -11,6 +11,7 @@ import { SmoothScroll } from "@/components/SmoothScroll";
 import { PageScrollRule } from "@/lib/motion";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ChunkErrorRecovery } from "@/components/ChunkErrorRecovery";
+import { UpdatePrompt } from "@/components/UpdatePrompt";
 
 // Route-split: only Index ships in the initial bundle. The rest load on navigation.
 const BookPage = lazy(() => import("./pages/BookPage.tsx"));
@@ -35,6 +36,7 @@ const App = () => (
       <Toaster />
       <Sonner />
       <BrowserRouter>
+        <UpdatePrompt />
         <AuthProvider>
           <MembershipProvider>
           <SmoothScroll>

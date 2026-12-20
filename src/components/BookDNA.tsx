@@ -608,7 +608,9 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
 
   const activeRec = dynamicRec ?? rec;
   const pickVisible = !!activeRec?.title && !isHiddenPick(activeRec);
-  const pickLabel = recLoading ? "Our pick" : `Our pick · ${Math.round(activeRec.similarity)}%`;
+  // No percentage on a low-confidence map: it would claim a precision we don't have.
+  const pickLabel =
+    recLoading || analysis.confidence === "low" ? "Our pick" : `Our pick · ${Math.round(activeRec.similarity)}%`;
   const pickTo = kindredSlug ? `/book/${kindredSlug}` : `/?book=${encodeURIComponent(activeRec.title)}`;
   const pickPoster = (
     <BookPoster
