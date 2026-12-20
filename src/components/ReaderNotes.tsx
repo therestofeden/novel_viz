@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { track } from "@/lib/track";
+import { emitShelfChanged, onShelfChanged } from "@/lib/shelf-events";
 import { useAuth } from "@/hooks/useAuth";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useMembership } from "@/hooks/useMembership";
@@ -41,8 +42,13 @@ export function ReaderNotes({ cacheKey, bookTitle, bookAuthor }: Props) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // Re-read the row when the shelf chip adds or removes this book.
+  const [reloadKey, setReloadKey] = useState(0);
+  useEffect(() => onShelfChanged(cacheKey, "notes", () => setReloadKey((k) => k + 1)), [cacheKey]);
 
   // Jump to the notes panel from anywhere on the page (mobile FAB) and open it.
   const jumpToNotes = useCallback(() => {
@@ -63,12 +69,12 @@ export function ReaderNotes({ cacheKey, bookTitle, bookAuthor }: Props) {
       .then(({ data }) => {
         if (cancelled) return;
         setShelfId(data?.id ?? null);
-        setNote(data?.note ?? "");
-        setDirty(false);
+        // Don't clobber text the reader is typing when a reload comes from the chip.
+        if (!dirtyRef.current) setNote(data?.note ?? "");
         setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [open, user, cacheKey]);
+  }, [open, user, cacheKey, reloadKey]);
 
   // ── Debounced auto-save ─────────────────────────────────────────────────────
   const scheduleAutosave = useCallback((value: string) => {
@@ -141,11 +147,17 @@ export function ReaderNotes({ cacheKey, bookTitle, bookAuthor }: Props) {
       .maybeSingle();
 
     setLoading(false);
+    if (error && error.code === "23505") {
+      // Already on the shelf (added by the chip in this tab, or elsewhere): use that row.
+      setReloadKey((k) => k + 1);
+      return;
+    }
     if (error) {
       toast.error("Couldn't add to shelf");
     } else {
       setShelfId(inserted?.id ?? null);
-      toast.success("Added to shelf — you can now take notes");
+      emitShelfChanged({ cacheKey, source: "notes" });
+      toast.success("Added to your shelf as Want to read — you can now take notes");
     }
   };
 

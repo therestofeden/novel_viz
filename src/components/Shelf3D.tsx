@@ -363,7 +363,7 @@ export function Shelf3D({
   return (
     <div className={cn("flex flex-col", className)}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div className="flex flex-wrap gap-2">{toolbar}</div>
+        <div role="group" aria-label="Show" className="flex flex-wrap gap-2">{toolbar}</div>
         {books.length > 1 && (
           <div role="group" aria-label="Arrange by" className="flex flex-wrap items-center gap-2">
             <span className="text-[13px] text-muted-foreground">Arrange by</span>

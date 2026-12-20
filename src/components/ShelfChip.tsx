@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { supabase } from "@/integrations/supabase/client";
 import { track } from "@/lib/track";
+import { emitShelfChanged, onShelfChanged } from "@/lib/shelf-events";
 import { useAuth } from "@/hooks/useAuth";
 import { RatingControl } from "@/components/RatingControl";
 import { NovelAnalysis } from "@/lib/novel-types";
@@ -95,6 +96,10 @@ export const ShelfChip = ({ analysis, cacheKey }: Props) => {
   const [announce, setAnnounce] = useState("");
   // Each status write gets a number; a response that isn't the latest one is ignored.
   const writeSeq = useRef(0);
+  // Bumped when another component (ReaderNotes) changes this book's row, so we re-read it.
+  const [reloadKey, setReloadKey] = useState(0);
+  useEffect(() => onShelfChanged(cacheKey, "chip", () => setReloadKey((k) => k + 1)), [cacheKey]);
+  const notify = () => cacheKey && emitShelfChanged({ cacheKey, source: "chip" });
   const [shelfId, setShelfId] = useState<string | null>(null);
 
   // Look up the user's default shelf and this book's row on it
@@ -130,7 +135,7 @@ export const ShelfChip = ({ analysis, cacheKey }: Props) => {
     return () => {
       cancelled = true;
     };
-  }, [user, cacheKey, analysis.title, analysis.author]);
+  }, [user, cacheKey, analysis.title, analysis.author, reloadKey]);
 
   // 2026-07-22 (Stefano: "the add to library - read - want to read thing is
   // confusing"): this insert used to omit `status` entirely and rely on the
@@ -170,23 +175,31 @@ export const ShelfChip = ({ analysis, cacheKey }: Props) => {
     setPending(status);
     const now = new Date().toISOString();
     try {
+      // Upsert on the UNIQUE (shelf_id, cache_key) key: if the book was
+      // already added elsewhere (e.g. by ReaderNotes) and this component
+      // hadn't heard yet, set its status instead of failing. The note and
+      // rating aren't in the payload, so they are left as they are.
       const { data: inserted, error } = await supabase
         .from("shelf_books")
-        .insert({
-          user_id: user.id,
-          shelf_id: shelfId,
-          cache_key: cacheKey,
-          title: analysis.title,
-          author: analysis.author || "",
-          status,
-          started_at: status === "finished" || status === "reading" ? now : null,
-          finished_at: status === "finished" ? now : null,
-        })
+        .upsert(
+          {
+            user_id: user.id,
+            shelf_id: shelfId,
+            cache_key: cacheKey,
+            title: analysis.title,
+            author: analysis.author || "",
+            status,
+            started_at: status === "finished" || status === "reading" ? now : null,
+            finished_at: status === "finished" ? now : null,
+          },
+          { onConflict: "shelf_id,cache_key" },
+        )
         .select("id, status, rating, started_at, finished_at, note")
         .maybeSingle();
       if (error) throw error;
       setRow((inserted as ShelfRow | null) ?? null);
       track("shelf_add", { status });
+      notify();
       setAnnounce(`${analysis.title} added to your shelf as ${STATUS_WORD[status]}`);
       toast.success(`Added to your shelf · ${STATUS_WORD[status]}`);
     } catch (e) {
@@ -205,6 +218,7 @@ export const ShelfChip = ({ analysis, cacheKey }: Props) => {
       const { error } = await supabase.from("shelf_books").delete().eq("id", removed.id);
       if (error) throw error;
       setRow(null);
+      notify();
       toast.success("Removed from your shelf", {
         description: removed.note ? "Your note was removed too." : undefined,
         action: {
@@ -231,6 +245,7 @@ export const ShelfChip = ({ analysis, cacheKey }: Props) => {
               return;
             }
             setRow(restored as ShelfRow);
+            notify();
             toast.success("Restored to your shelf");
           },
         },

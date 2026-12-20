@@ -47,9 +47,10 @@ export function shelfGlyph(b: { glyph: NovelAnalysis | null }): NovelAnalysis | 
 export function shelfToggleClass(active: boolean): string {
   return cn(
     "inline-flex h-9 items-center gap-1.5 whitespace-nowrap border px-3 text-sm transition-colors",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
     active
       ? "border-foreground bg-foreground text-background"
-      : "border-foreground/30 text-foreground hover:border-foreground hover:bg-foreground/[0.05]",
+      : "border-foreground/60 text-foreground hover:border-foreground hover:bg-foreground/[0.05]",
   );
 }
 
