@@ -22,7 +22,12 @@ const Auth = () => {
   const { session, loading } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const next = params.get("next") || "/shelf";
+  // Only same-site paths: "/x" but not "//evil.com" or "/\\evil.com" (security review 2026-12-20).
+  // `next` is also put into OAuth/email redirect URLs as `${origin}${next}`,
+  // where "@evil.com" would change the host.
+  const rawNext = params.get("next") ?? "";
+  const next = /^\/(?![\/\\])/.test(rawNext) ? rawNext : "/shelf";
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loading && session) navigate(next, { replace: true });
@@ -31,6 +36,7 @@ const Auth = () => {
   const handleEmail = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
+    setFormError(null);
     try {
       if (mode === "signup") {
         const { data, error } = await supabase.auth.signUp({
@@ -52,7 +58,9 @@ const Auth = () => {
         toast.success("Welcome back.");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Authentication failed");
+      const message = err instanceof Error ? err.message : "Authentication failed";
+      setFormError(message);
+      toast.error(message);
     } finally {
       setSubmitting(false);
     }
@@ -165,11 +173,13 @@ const Auth = () => {
             {/* Email form */}
             <form onSubmit={handleEmail} className="col-span-12 ink-border bg-card">
               {mode === "signup" && (
-                <div className="border-b border-foreground/30">
-                  <label className="block px-4 pt-3">
+                <div className="border-b border-foreground/30 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground">
+                  <label htmlFor="auth-name" className="block px-4 pt-3">
                     <span className="meta text-muted-foreground">Display name</span>
                   </label>
                   <input
+                    id="auth-name"
+                    autoComplete="nickname"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="What should we call you?"
@@ -177,12 +187,16 @@ const Auth = () => {
                   />
                 </div>
               )}
-              <div className="border-b border-foreground/30">
-                <label className="block px-4 pt-3">
+              <div className="border-b border-foreground/30 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground">
+                <label htmlFor="auth-email" className="block px-4 pt-3">
                   <span className="meta text-muted-foreground">Email</span>
                 </label>
                 <input
+                  id="auth-email"
                   type="email"
+                  autoComplete="email"
+                  aria-invalid={formError ? true : undefined}
+                  aria-describedby={formError ? "auth-error" : undefined}
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -190,12 +204,16 @@ const Auth = () => {
                   className="w-full bg-transparent px-4 pb-3 pt-1 font-sans text-base placeholder:text-muted-foreground/60 focus:outline-none"
                 />
               </div>
-              <div>
-                <label className="block px-4 pt-3">
+              <div className="focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground">
+                <label htmlFor="auth-password" className="block px-4 pt-3">
                   <span className="meta text-muted-foreground">Password</span>
                 </label>
                 <input
+                  id="auth-password"
                   type="password"
+                  autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                  aria-invalid={formError ? true : undefined}
+                  aria-describedby={formError ? "auth-error" : undefined}
                   required
                   minLength={6}
                   value={password}
@@ -204,6 +222,11 @@ const Auth = () => {
                   className="w-full bg-transparent px-4 pb-3 pt-1 font-sans text-base placeholder:text-muted-foreground/60 focus:outline-none"
                 />
               </div>
+              {formError && (
+                <p id="auth-error" role="alert" className="border-t border-foreground/30 px-4 py-3 text-sm text-destructive">
+                  {formError}
+                </p>
+              )}
               <button
                 type="submit"
                 disabled={submitting || oauthLoading}

@@ -1338,6 +1338,33 @@ Deno.serve(async (req) => {
     }
   }
 
+  // ---------- Re-analyze may only overwrite the shared cache for admins ----------
+  // 2026-12-20 (security review, High): `reanalyze` came straight from the body
+  // with no auth check, and a re-analysis upserts over the public, shared
+  // novel_analyses row (ignoreDuplicates:false). The cache key comes from the
+  // title the MODEL returns, so a crafted prompt could replace e.g. /book/dune
+  // for every visitor (including markdown links). Anyone may still re-run a
+  // map and see the fresh result; only public.app_admins persist it.
+  let reanalyzeMayPersist = false;
+  if (isReanalyze) {
+    const bearer = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+    if (bearer && bearer !== SUPABASE_SERVICE_ROLE_KEY) {
+      const { data: who } = await withTimeout(
+        supabase.auth.getUser(bearer),
+        { data: { user: null }, error: null } as any,
+      );
+      const uid = (who?.user?.id as string | undefined) ?? null;
+      if (uid) {
+        const { data: admin } = await withTimeout(
+          supabase.from("app_admins").select("user_id").eq("user_id", uid).maybeSingle(),
+          { data: null, error: null } as any,
+        );
+        reanalyzeMayPersist = !!admin;
+      }
+    }
+    if (!reanalyzeMayPersist) console.log(JSON.stringify({ fn: "analyze-novel", outcome: "reanalyze_not_persisted" }));
+  }
+
   // ---------- Cache-first: skip rate limiting entirely on hits ----------
   // ~90% of requests for popular books are cache hits. Checking the cache
   // before rate-limiting saves 2 DB RPC round-trips on every hit.
@@ -1722,7 +1749,13 @@ Deno.serve(async (req) => {
         }
 
         if (!analysis) {
-          send("error", { error: "AI did not return structured output", status: 500 });
+          // 422 + reason: a retry would re-bill the same failing prompt, so the
+          // client must not auto-retry this (it retries 5xx).
+          send("error", {
+            error: "We couldn't map this book. Try adding the author, e.g. 'Tirza by Arnon Grunberg'.",
+            status: 422,
+            reason: "malformed_output",
+          });
           controller.close();
           return;
         }
@@ -1752,7 +1785,12 @@ Deno.serve(async (req) => {
         // author-qualified slug, then with no slug, so the row always lands.
         let finalSlug: string | null = canonicalSlug;
 
-        if ((!isRefine || isReanalyze) && analysis.confidence !== "unknown_work" && isAdequate(analysis)) {
+        if (
+          (!isRefine || isReanalyze) &&
+          (!isReanalyze || reanalyzeMayPersist) &&
+          analysis.confidence !== "unknown_work" &&
+          isAdequate(analysis)
+        ) {
           // isReanalyze: ignoreDuplicates:false → overwrites the stale cached entry.
           // Fresh analyses: ignoreDuplicates:true → races between isolates silently no-op.
           const authorSlug = slugify(analysis.author || cleanAuthor || "");

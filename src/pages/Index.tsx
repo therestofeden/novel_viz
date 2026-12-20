@@ -1061,6 +1061,16 @@ const Index = () => {
     const isTransientStatus = (s: number) =>
       s === 408 || s === 425 || s === 500 || s === 502 || s === 503 || s === 504;
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    // 2026-12-20 (reliability review): the server tags in-stream Gemini
+    // failures with a `reason` (see _shared/gemini.ts GeminiFailureReason).
+    // When it already ran the whole fallback chain, or a budget/quota/key/
+    // circuit guard said no, a new request can't succeed. It would just re-run
+    // the chain (up to ~95 s and real Gemini spend each time) behind
+    // "Reconnecting…". Show the message once instead. Only genuine transient
+    // capacity blips (or untagged errors) are retried.
+    const NON_RETRYABLE_REASONS = new Set([
+      "quota_exhausted", "auth_error", "daily_budget", "all_circuits_open", "hard_ceiling", "timeout", "malformed_output",
+    ]);
 
     // A transient failure can surface two ways:
     //  1. The initial fetch() never gets a 2xx (or throws outright) — handled
@@ -1128,7 +1138,7 @@ const Index = () => {
           membership.openMembership("refine");
           throw new Error(msg);
         }
-        if (resp.status === 429) msg = "Rate limit reached. Please try again in a moment.";
+        if (resp.status === 429 && msg === "Something went wrong") msg = "Rate limit reached. Please try again in a moment.";
         if (resp.status === 402) msg = user
           ? "This book isn't cached yet and no server API key is configured. Add your Gemini key via the key button above."
           : "This book isn't in our library yet. Sign in and add a Gemini API key to analyze it, or try one of the suggested titles.";
@@ -1147,6 +1157,7 @@ const Index = () => {
       let result: NovelAnalysis | null = null;
       let errorMsg: string | null = null;
       let errorStatus: number | undefined;
+      let errorReason: string | undefined;
       let preambleAccum = "";
 
       const handleEvent = (event: string, data: any) => {
@@ -1171,6 +1182,7 @@ const Index = () => {
         } else if (event === "error") {
           errorMsg = data?.error ?? "Something went wrong";
           errorStatus = typeof data?.status === "number" ? data.status : undefined;
+          errorReason = typeof data?.reason === "string" ? data.reason : undefined;
         }
       };
 
@@ -1213,7 +1225,12 @@ const Index = () => {
         // No partial result landed before the error, and the failure looks
         // like AI-service overload rather than a hard rejection — worth a
         // fresh attempt (new request = fresh shot at the fallback chain).
-        if (!result && errorStatus !== undefined && isTransientStatus(errorStatus)) {
+        if (
+          !result &&
+          errorStatus !== undefined &&
+          isTransientStatus(errorStatus) &&
+          !(errorReason && NON_RETRYABLE_REASONS.has(errorReason))
+        ) {
           throw new TransientStreamError(errorMsg);
         }
         throw new Error(errorMsg);
