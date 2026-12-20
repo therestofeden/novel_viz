@@ -97,8 +97,10 @@ export function BookHero({
               coverUrl={coverUrl}
               title={analysis.title}
               author={analysis.author}
-              className="hidden w-[88px] md:flex"
-              fallback={<GlyphPlate analysis={analysis} titleClassName="text-[11px]" />}
+              // 2026-12-20 (Stefano): bigger and more prominent. It was 88 px and
+              // hidden on phones; now it shows everywhere, and grows with the viewport.
+              className="w-[64px] flex-none shadow-[4px_4px_0_0_hsl(var(--foreground)/0.25)] md:w-[136px] lg:w-[160px]"
+              fallback={<GlyphPlate analysis={analysis} titleClassName="text-[11px] md:text-sm" />}
             />
             <div className="flex min-w-0 flex-col gap-1 md:gap-1.5">
               <div className="flex flex-wrap items-center gap-2 empty:hidden">
@@ -149,6 +151,19 @@ export function BookHero({
 
         <div className={`col-span-2 row-start-4 flex flex-wrap items-center gap-3 md:row-start-5 md:self-start ${right}`}>
           <ShelfChip analysis={analysis} cacheKey={cacheKey} />
+          {/* No shop link for books NovelViz never recommends (2026-11-18).
+              2026-12-20 (Stefano: "one should see it"): the filled primary
+              style at full size, right after the reading status, instead of a
+              small ghost chip at the end of the row. */}
+          {!discoveryBlocked && (
+            <BuyButton
+              title={analysis.title}
+              author={analysis.author || ""}
+              variant="primary"
+              size="md"
+              className="min-h-[44px]"
+            />
+          )}
           <ShareButton
             title={analysis.title}
             author={analysis.author || ""}
@@ -156,8 +171,6 @@ export function BookHero({
             analysis={analysis}
             slug={slug}
           />
-          {/* No shop link for books NovelViz never recommends (2026-11-18). */}
-          {!discoveryBlocked && <BuyButton title={analysis.title} author={analysis.author || ""} variant="ghost" size="sm" />}
           {extraActions}
         </div>
       </div>
