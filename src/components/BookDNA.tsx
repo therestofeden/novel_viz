@@ -839,6 +839,7 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
           lead={pickVisible ? pickPoster : undefined}
           excludeTitles={pickVisible ? [activeRec.title] : undefined}
           subtitle={pickVisible ? shelfSubtitle : undefined}
+          hideMatchPct={analysis.confidence === "low"}
         />
       )}
     </div>

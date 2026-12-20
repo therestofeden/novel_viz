@@ -69,6 +69,7 @@ import { BookHero } from "@/components/BookHero";
 import { DnaTraits } from "@/components/DnaTraits";
 import { GlyphWall } from "@/components/GlyphWall";
 import { HomeLibrary, type ContinueBookView, type LibraryBook } from "@/components/HomeLibrary";
+import { StarterShelf } from "@/components/StarterShelf";
 import { glyphSource } from "@/lib/dna-glyph";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { GLYPH_SELECT } from "@/lib/shelf3d";
@@ -80,6 +81,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { track } from "@/lib/track";
 import { cn, normalizeForSearch } from "@/lib/utils";
+import { isLikelyTypoOf } from "@/lib/typo-match";
 
 // Bounded timeouts for this page's background/autocomplete fetches — none of
 // these had a client-side ceiling before 2026-09-15 (unlike covers.ts and
@@ -845,6 +847,8 @@ const Index = () => {
     books: LibraryBook[];
   };
   const [libraryProfile, setLibraryProfile] = useState<LibraryProfile | null>(null);
+  // Bumped by the first-run StarterShelf after each add, to re-read the home data.
+  const [homeReload, setHomeReload] = useState(0);
 
   useEffect(() => {
     if (!user) {
@@ -980,7 +984,7 @@ const Index = () => {
       // Non-fatal — the dashboard just falls back to empty states.
     });
     return () => { cancelled = true; };
-  }, [user]);
+  }, [user, homeReload]);
 
   const openBookInline = (b: { title: string; author?: string; slug?: string | null }) => {
     // A book with its own page opens there (stable URL, shareable); anything
@@ -1312,7 +1316,20 @@ const Index = () => {
     if (!title.trim()) return;
     track("search_submitted", { length: title.trim().length });
     setActiveRefinement(null);
-    fetchAnalysis(title.trim());
+    // Enter on an obvious typo of the top suggestion opens that book instead
+    // of paying for a fresh analysis of the misspelling. The toast offers the
+    // literal search in case the reader really meant what they typed.
+    const typed = title.trim();
+    const top = activeIndex < 0 ? suggestions[0] : undefined;
+    if (top && isLikelyTypoOf(typed, top.title)) {
+      pickSuggestion(top);
+      toast(`Showing “${top.title}”`, {
+        description: `You typed “${typed}”.`,
+        action: { label: "Search exactly that", onClick: () => { setTitle(typed); fetchAnalysis(typed); } },
+      });
+      return;
+    }
+    fetchAnalysis(typed);
   };
 
   const handleRetryLastSearch = () => {
@@ -1574,6 +1591,76 @@ const Index = () => {
                   </>
   );
 
+  // Loading and error panels live directly under the search box, wherever the
+  // box is rendered (signed-in home or landing).
+  const searchStatus = (
+    <>
+              {loading && (
+                <div ref={loadingPanelRef} className="mt-4 ink-border bg-card" role="status" aria-live="polite">
+                  <div className="flex items-center gap-3 border-b border-foreground/30 px-4 py-3">
+                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                    <span className="meta">{cachedHit ? "Library Hit" : "Reading the Book"}</span>
+                    {statusText && (
+                      <span className="meta text-muted-foreground">· {statusText}</span>
+                    )}
+                  </div>
+                  {/* UX review 2026-12-20: a fresh map takes ~1 min and this
+                      panel used to sit at the bottom of the page with no
+                      expectation set. It now sits under the search box. */}
+                  {!cachedHit && !preambleText && (
+                    <p className="px-4 py-3 text-[15px] text-foreground/85">
+                      This book is new to NovelViz, so we're mapping it now. It usually takes about a minute, and
+                      it'll be instant for everyone after you.
+                    </p>
+                  )}
+                  {preambleText && (
+                    <div className="px-4 py-4 font-serif text-base italic leading-relaxed">
+                      <Suspense fallback={<MarkdownFallback />}>
+                        <ReactMarkdown>{preambleText}</ReactMarkdown>
+                      </Suspense>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Persistent error state — the toast alone auto-dismisses in a
+                  few seconds and there's no guarantee the user was looking at
+                  it (e.g. if they scrolled down to watch the loading panel).
+                  This stays until they retry, edit the title, or dismiss it,
+                  and it's rendered right under the search form so it's visible
+                  without scrolling. */}
+              {!loading && lastError && (
+                <div className="mt-4 ink-border border-destructive/50 bg-destructive/5" role="alert">
+                  <div className="flex items-start justify-between gap-4 px-4 py-3">
+                    <div>
+                      <div className="meta text-destructive">Analysis failed</div>
+                      <p className="mt-1 max-w-xl font-serif text-base leading-snug text-foreground">
+                        {lastError}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleRetryLastSearch}
+                        className="meta flex items-center gap-2 border border-foreground px-3 py-1.5 transition-colors hover:bg-foreground/10"
+                      >
+                        <RefreshCw className="h-3 w-3" /> Try again
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLastError(null)}
+                        aria-label="Dismiss"
+                        className="meta px-2 py-1.5 text-muted-foreground hover:text-foreground"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+    </>
+  );
+
   return (
     <div className="min-h-screen">
 
@@ -1634,7 +1721,7 @@ const Index = () => {
                 name={
                   ((user.user_metadata?.full_name ?? user.user_metadata?.name ?? "") as string).trim().split(/\s+/)[0] || null
                 }
-                search={searchForm}
+                search={<>{searchForm}{searchStatus}</>}
                 continueBook={continueBook}
                 shelf={shelfCounts}
                 finishedThisYear={libraryProfile ? libraryProfile.finishedThisYear : null}
@@ -1642,6 +1729,15 @@ const Index = () => {
                 recommendation={homeRecommendation}
                 books={libraryProfile?.books ?? []}
                 onOpen={openBookInline}
+                starter={
+                  shelfCounts && shelfCounts.total < 3 ? (
+                    <StarterShelf
+                      userId={user.id}
+                      shelfTotal={shelfCounts.total}
+                      onAdded={() => setHomeReload((k) => k + 1)}
+                    />
+                  ) : undefined
+                }
               />
             ) : (
               <div className="flex flex-col gap-16 md:gap-20">
@@ -1657,7 +1753,10 @@ const Index = () => {
                       Type a title. Get its characters, its timeline and its DNA: twelve qualities drawn as one shape you
                       can compare, share and choose your next book by.
                     </p>
-                    <div className="max-w-[35rem]">{searchForm}</div>
+                    <div className="max-w-[35rem]">
+                      {searchForm}
+                      {searchStatus}
+                    </div>
                     <p className="text-[15px] text-muted-foreground">
                       Try{" "}
                       {seedSuggestions.slice(0, 3).map((s, i) => (
@@ -1702,60 +1801,7 @@ const Index = () => {
               </div>
             )}
 
-              {loading && (
-                <div ref={loadingPanelRef} className="mt-10 ink-border bg-card">
-                  <div className="flex items-center gap-3 border-b border-foreground/30 px-4 py-3">
-                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                    <span className="meta">{cachedHit ? "Library Hit" : "Reading the Book"}</span>
-                    {statusText && (
-                      <span className="meta text-muted-foreground">· {statusText}</span>
-                    )}
-                  </div>
-                  {preambleText && (
-                    <div className="px-4 py-4 font-serif text-base italic leading-relaxed">
-                      <Suspense fallback={<MarkdownFallback />}>
-                        <ReactMarkdown>{preambleText}</ReactMarkdown>
-                      </Suspense>
-                    </div>
-                  )}
-                </div>
-              )}
 
-              {/* Persistent error state — the toast alone auto-dismisses in a
-                  few seconds and there's no guarantee the user was looking at
-                  it (e.g. if they scrolled down to watch the loading panel).
-                  This stays until they retry, edit the title, or dismiss it,
-                  and it's rendered right under the search form so it's visible
-                  without scrolling. */}
-              {!loading && lastError && (
-                <div className="mt-10 ink-border border-destructive/50 bg-destructive/5">
-                  <div className="flex items-start justify-between gap-4 px-4 py-3">
-                    <div>
-                      <div className="meta text-destructive">Analysis failed</div>
-                      <p className="mt-1 max-w-xl font-serif text-base leading-snug text-foreground">
-                        {lastError}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleRetryLastSearch}
-                        className="meta flex items-center gap-2 border border-foreground px-3 py-1.5 transition-colors hover:bg-foreground/10"
-                      >
-                        <RefreshCw className="h-3 w-3" /> Try again
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLastError(null)}
-                        aria-label="Dismiss"
-                        className="meta px-2 py-1.5 text-muted-foreground hover:text-foreground"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
           </section>
         )}
 

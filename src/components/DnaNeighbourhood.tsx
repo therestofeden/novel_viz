@@ -65,7 +65,11 @@ export function DnaNeighbourhood({
   lead,
   subtitle,
   excludeTitles,
+  hideMatchPct = false,
 }: {
+  /** Hide "% match" labels: set on low-confidence maps, where a precise
+   *  percentage would claim more than we know (UX review 2026-12-20). */
+  hideMatchPct?: boolean;
   cacheKey?: string | null;
   bookType: string;
   /** the reader's *effective* axes, so dragging a slider re-ranks the list */
@@ -222,7 +226,7 @@ export function DnaNeighbourhood({
                     axes ? (
                       <GlyphPlate
                         analysis={glyphSource(n.title, bookType, axes)}
-                        label={`${n.match_pct}% match`}
+                        label={hideMatchPct ? undefined : `${n.match_pct}% match`}
                         titleClassName="text-[15px] md:text-xl"
                       />
                     ) : (

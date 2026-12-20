@@ -11,8 +11,25 @@ import { cn } from "@/lib/utils";
 
 type Mode = "signin" | "signup";
 
+// Set after any successful sign-in on this device, so a returning reader lands
+// on "Sign in" and a brand-new one on "Create account" (UX review 2026-12-20:
+// the page always opened as "Welcome back", even for people with no account).
+const KNOWN_READER_KEY = "nv_known_reader";
+const isKnownReader = () => {
+  try {
+    return localStorage.getItem(KNOWN_READER_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
 const Auth = () => {
-  const [mode, setMode] = useState<Mode>("signin");
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState<Mode>(() => {
+    const m = params.get("mode");
+    if (m === "signin" || m === "signup") return m;
+    return isKnownReader() ? "signin" : "signup";
+  });
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -21,16 +38,22 @@ const Auth = () => {
 
   const { session, loading } = useAuth();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
   // Only same-site paths: "/x" but not "//evil.com" or "/\\evil.com" (security review 2026-12-20).
   // `next` is also put into OAuth/email redirect URLs as `${origin}${next}`,
   // where "@evil.com" would change the host.
   const rawNext = params.get("next") ?? "";
-  const next = /^\/(?![\/\\])/.test(rawNext) ? rawNext : "/shelf";
+  // A new reader goes home, where the first-run "pick 3 books" step lives; a
+  // returning one goes to their shelf.
+  const next = /^\/(?![\/\\])/.test(rawNext) ? rawNext : mode === "signup" ? "/" : "/shelf";
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!loading && session) navigate(next, { replace: true });
+    if (!loading && session) {
+      try {
+        localStorage.setItem(KNOWN_READER_KEY, "1");
+      } catch { /* ignore */ }
+      navigate(next, { replace: true });
+    }
   }, [loading, session, next, navigate]);
 
   const handleEmail = async (e: FormEvent) => {
@@ -115,7 +138,7 @@ const Auth = () => {
         <div className="col-span-12 px-4 py-10 md:col-span-10 md:px-10 md:py-16">
           <div className="meta mb-6 flex items-center gap-3 text-muted-foreground">
             <span className="inline-block h-2 w-2 bg-primary" />
-            {mode === "signup" ? "Open a Reader's Account" : "Return to Your Shelf"}
+            {mode === "signup" ? "Create your free account" : "Return to Your Shelf"}
             <span className="inline-block h-px w-12 bg-foreground/40" />
             Field Guide No. 001
           </div>
@@ -138,8 +161,8 @@ const Auth = () => {
 
           <p className="mt-6 max-w-xl font-serif text-base leading-relaxed text-muted-foreground md:text-lg">
             {mode === "signup"
-              ? "Sign in to keep every book you analyse, plot them on the constellation map, and compare their DNA strands."
-              : "Sign in to access your saved books, your DNA constellation, and side-by-side comparisons."}
+              ? "Save the books you've read, see the shape of your reading, and get recommendations that fit it. Free, and it takes a minute."
+              : "Sign in to get back to your shelf, your notes and your recommendations."}
           </p>
 
           <div className="mt-10 grid max-w-2xl grid-cols-12 gap-0">
@@ -232,7 +255,7 @@ const Auth = () => {
                 disabled={submitting || oauthLoading}
                 className="meta flex w-full items-center justify-center gap-2 border-t border-foreground bg-foreground px-6 py-4 text-background transition-colors hover:bg-ink-blue disabled:opacity-50"
               >
-                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : mode === "signup" ? "→ Open Account" : "→ Sign In"}
+                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : mode === "signup" ? "→ Create account" : "→ Sign In"}
               </button>
             </form>
 
@@ -244,7 +267,7 @@ const Auth = () => {
                   "hover:bg-foreground/10",
                 )}
               >
-                {mode === "signin" ? "→ Open a new account" : "→ I already have an account"}
+                {mode === "signin" ? "→ New here? Create an account" : "→ I already have an account"}
               </button>
             </div>
           </div>

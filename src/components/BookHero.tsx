@@ -130,6 +130,16 @@ export function BookHero({
           {analysis.summary && (
             <p className="max-w-[62ch] text-base leading-relaxed text-foreground/80">{analysis.summary}</p>
           )}
+          {analysis.confidence === "low" && (
+            <p
+              role="note"
+              className="max-w-[62ch] border-l-2 border-[hsl(var(--destructive))] pl-3 text-sm text-foreground/85"
+            >
+              <strong className="font-semibold">We know little about this book.</strong> The AI had few reliable
+              sources, so treat this map as a sketch: details may be wrong or invented. If it&rsquo;s a real book,
+              searching &ldquo;Title by Author&rdquo; often gives a better map.
+            </p>
+          )}
           {analysis.confidence === "unknown_work" && (
             <p className="max-w-[62ch] border-l-2 border-[hsl(var(--destructive))] pl-3 text-sm text-foreground/80">
               We couldn&rsquo;t confirm this book exists as titled, so treat the details below with care.

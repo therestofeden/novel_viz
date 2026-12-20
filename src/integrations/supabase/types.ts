@@ -275,13 +275,17 @@ export type Database = {
         Row: {
           analysis: Json
           author: string
+          book_kind: string | null
           cache_key: string
           created_at: string
           discovery_blocked: boolean
+          has_dna_axes: boolean | null
           hit_count: number
           id: string
           is_validated: boolean
           last_accessed_at: string
+          match_author_key: string | null
+          match_title_key: string | null
           model: string
           slug: string | null
           title: string

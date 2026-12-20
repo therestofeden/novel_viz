@@ -70,6 +70,7 @@ export function HomeLibrary({
   recommendation,
   books,
   onOpen,
+  starter,
 }: {
   name: string | null;
   search: ReactNode;
@@ -80,6 +81,8 @@ export function HomeLibrary({
   recommendation: { title: string; author: string; why: string } | null;
   books: LibraryBook[];
   onOpen: (b: OpenBook) => void;
+  /** First-run "add 3 books" step; shown instead of the empty "Continue reading" card. */
+  starter?: ReactNode;
 }) {
   const fiction = books.filter((b) => b.fiction && b.glyph);
   const scores = fiction.map((b) => {
@@ -119,6 +122,7 @@ export function HomeLibrary({
 
       <section className="flex flex-wrap items-stretch gap-7">
         <div className="flex min-w-0 flex-[1_1_520px] flex-col gap-7">
+          {starter}
           {continueBook ? (
             <button
               type="button"
@@ -150,7 +154,7 @@ export function HomeLibrary({
                 </span>
               </span>
             </button>
-          ) : (
+          ) : starter ? null : (
             <Link
               to="/shelf"
               className="flex flex-col gap-2 border border-foreground bg-card p-6 text-foreground hover:bg-foreground/[0.04]"
