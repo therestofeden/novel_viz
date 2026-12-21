@@ -6,7 +6,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { geminiFetchWithFallback, MODEL, GEMINI_FAILURE_REASON_HEADER, describeGeminiFailure } from "../_shared/gemini.ts";
 import { buildCorsHeaders } from "../_shared/cors.ts";
-import { raceRateLimitCount } from "../_shared/rate-limit.ts";
+import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
 import { DISCOVERY_GUARDRAIL_PROMPT, guardRecommendation } from "../_shared/guardrails.ts";
@@ -265,13 +265,12 @@ Deno.serve(async (req) => {
   // ---------- Rate-limit gate (only reached on a genuine cache miss) ----------
   const ip = getClientIp(req);
   const ipHash = await hashIp(ip);
-  const rlCount = await raceRateLimitCount(admin.rpc("count_recent_events", {
-    p_ip_hash: ipHash,
-    p_route: ROUTE,
-    p_window_seconds: 3600,
-    p_prefetch_only: false,
+  // Atomic check-and-record (rate_limit_hit): a parallel burst can no longer
+  // all read the same count and slip past the cap into paid Gemini calls.
+  const rlHit = await raceRateLimitHit(admin.rpc("rate_limit_hit", {
+    p_ip_hash: ipHash, p_route: ROUTE, p_is_prefetch: false, p_hour_limit: RATE_LIMIT,
   }));
-  if (typeof rlCount === "number" && rlCount >= RATE_LIMIT) {
+  if (rlHit && !rlHit.allowed) {
     return new Response(
       JSON.stringify({ error: "Rate limit exceeded. Please wait before requesting more DNA recommendations." }),
       { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } },
@@ -355,12 +354,6 @@ Recommend the single best DNA neighbour from the canon.`;
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-
-  // Log rate event (fire-and-forget; don't block the response)
-  admin
-    .from("rate_limit_events")
-    .insert({ ip_hash: ipHash, route: ROUTE, is_prefetch: false })
-    .then(() => {});
 
   // 2026-11-18: discovery guardrails. A pick that names a blocked book comes
   // back with hidden: true (the client skips it). The cache write below is

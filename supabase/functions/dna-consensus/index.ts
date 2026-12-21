@@ -22,7 +22,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { geminiFetchWithFallback, MODEL } from "../_shared/gemini.ts";
 import { buildCorsHeaders } from "../_shared/cors.ts";
-import { raceRateLimitCount } from "../_shared/rate-limit.ts";
+import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
 import { DISCOVERY_GUARDRAIL_PROMPT, guardRecommendation } from "../_shared/guardrails.ts";
@@ -188,10 +188,11 @@ Deno.serve(async (req) => {
     const ipHash = await hashIp(ip);
     const usingServerKey = !(typeof userKey === "string" && userKey.trim());
     if (usingServerKey) {
-      const rlCount = await raceRateLimitCount(admin.rpc("count_recent_events", {
-        p_ip_hash: ipHash, p_route: ROUTE, p_window_seconds: 3600, p_prefetch_only: false,
+      // Atomic check-and-record (rate_limit_hit) — see _shared/rate-limit.ts.
+      const rlHit = await raceRateLimitHit(admin.rpc("rate_limit_hit", {
+        p_ip_hash: ipHash, p_route: ROUTE, p_is_prefetch: false, p_hour_limit: RATE_LIMIT,
       }));
-      if (typeof rlCount === "number" && rlCount >= RATE_LIMIT) {
+      if (rlHit && !rlHit.allowed) {
         return new Response(JSON.stringify({ error: "Rate limit exceeded." }), {
           status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
@@ -386,10 +387,6 @@ Recommend the single best DNA neighbour from the canon.`;
       { error: new Error("book_dna_consensus upsert timed out") } as any,
     );
     if (upsertErr) console.error("dna-consensus: upsert error", upsertErr);
-
-    if (usingServerKey) {
-      admin.from("rate_limit_events").insert({ ip_hash: ipHash, route: ROUTE, is_prefetch: false }).then(() => {});
-    }
 
     return new Response(JSON.stringify({ consensus, recommendation }), {
       status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },

@@ -7,7 +7,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { geminiFetchWithFallback, MODEL, GEMINI_FAILURE_REASON_HEADER, describeGeminiFailure } from "../_shared/gemini.ts";
 import { buildCorsHeaders } from "../_shared/cors.ts";
-import { raceRateLimitCount } from "../_shared/rate-limit.ts";
+import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
 import { DISCOVERY_GUARDRAIL_PROMPT, filterBlocked } from "../_shared/guardrails.ts";
@@ -391,24 +391,17 @@ Deno.serve(async (req) => {
     const ipHash = await hashIp(ip);
     const userIdHash = await hashIp(userId);
     try {
-      const [count, userCount] = await Promise.all([
-        raceRateLimitCount(admin.rpc("count_recent_events", {
-          p_ip_hash: ipHash,
-          p_route: ROUTE,
-          p_window_seconds: 3600,
-          p_prefetch_only: false,
+      // Atomic check-and-record per bucket (rate_limit_hit) — closes the
+      // parallel-burst race that let one client exceed 20/h of Gemini calls.
+      const [ipHit, userHit] = await Promise.all([
+        raceRateLimitHit(admin.rpc("rate_limit_hit", {
+          p_ip_hash: ipHash, p_route: ROUTE, p_is_prefetch: false, p_hour_limit: 20,
         })),
-        raceRateLimitCount(admin.rpc("count_recent_events", {
-          p_ip_hash: userIdHash,
-          p_route: `${ROUTE}:user`,
-          p_window_seconds: 3600,
-          p_prefetch_only: false,
+        raceRateLimitHit(admin.rpc("rate_limit_hit", {
+          p_ip_hash: userIdHash, p_route: `${ROUTE}:user`, p_is_prefetch: false, p_hour_limit: 20,
         })),
       ]);
-      if (
-        (typeof count === "number" && count >= 20) ||
-        (typeof userCount === "number" && userCount >= 20)
-      ) {
+      if ((ipHit && !ipHit.allowed) || (userHit && !userHit.allowed)) {
         return new Response(
           JSON.stringify({ error: "Too many regenerations. Try again in an hour." }),
           {
@@ -620,16 +613,6 @@ ${DISCOVERY_GUARDRAIL_PROMPT}`;
       { error: new Error("shelf_recommendations upsert timed out") } as any,
     );
     if (upsertErr) console.error("Cache upsert failed", upsertErr);
-
-    // Log rate events (both IP and per-user buckets) fire-and-forget.
-    admin
-      .from("rate_limit_events")
-      .insert({ ip_hash: ipHash, route: ROUTE, is_prefetch: false })
-      .then(() => {});
-    admin
-      .from("rate_limit_events")
-      .insert({ ip_hash: userIdHash, route: `${ROUTE}:user`, is_prefetch: false })
-      .then(() => {});
 
     return new Response(
       JSON.stringify({
