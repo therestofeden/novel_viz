@@ -24,7 +24,7 @@ import { Shelf3D, ShelfReadingRoom } from "@/components/Shelf3D";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { glyphSource } from "@/lib/dna-glyph";
 import type { NovelAnalysis } from "@/lib/novel-types";
-import { GLYPH_SELECT, shelfToggleClass, type Shelf3DBook } from "@/lib/shelf3d";
+import { GLYPH_SELECT, shelfToggleClass, titledGlyph, type Shelf3DBook } from "@/lib/shelf3d";
 
 
 type ShelfBook = {
@@ -287,7 +287,7 @@ const Shelf = () => {
           author: b.author && b.author !== "Unknown" ? b.author : "",
           status: b.status,
           rating: b.rating,
-          glyph: glyphByCacheKey.get(b.cache_key) ?? null,
+          glyph: titledGlyph(glyphByCacheKey.get(b.cache_key), b.title),
           recency: Date.parse(b.added_at) || 0,
         })),
     [books, filter, pinnedIds, glyphByCacheKey],

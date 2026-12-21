@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { glyphSource } from "@/lib/dna-glyph";
-import { arrangeBooks, authorSortKey, openness, shelfDims, shelfLayout, shapeDistance, spineSize, type Shelf3DBook } from "@/lib/shelf3d";
+import { bookInk, glyphSource } from "@/lib/dna-glyph";
+import { arrangeBooks, authorSortKey, openness, shelfDims, shelfLayout, shapeDistance, spineSize, titledGlyph, type Shelf3DBook } from "@/lib/shelf3d";
 
 const FIC = [
   "interiority", "plot_density", "time_linearity", "scale", "realism", "tonal_register",
@@ -95,5 +95,21 @@ describe("geometry", () => {
     a.forEach((c, i) => expect(Math.abs(c - b[i])).toBeLessThan(1));
     expect(openness(1, 0.5)).toBeCloseTo(0.5);
     expect(openness(1, 0.5, true)).toBe(1);
+  });
+});
+
+describe("titledGlyph", () => {
+  // /shelf builds its glyphs from DNA rows that carry no title.
+  const untitled = glyphSource("", "fiction", [{ id: "tonal_register", score: 20 }]);
+  it("gives each book the colour of its own title, the same one the home shelf uses", () => {
+    const names = ["Stoner", "Beloved", "The Trial", "Middlemarch", "Hunger", "The Plague", "Oblomov", "Voss"];
+    const inks = names.map((t) => bookInk(titledGlyph(untitled, t)!).ink);
+    expect(new Set(inks).size).toBeGreaterThan(3);
+    names.forEach((t, i) => expect(inks[i]).toBe(bookInk(glyphSource(t, "fiction", [{ id: "tonal_register", score: 20 }])).ink));
+  });
+  it("leaves the shared glyph alone and passes nothing through as null", () => {
+    titledGlyph(untitled, "Stoner");
+    expect(untitled.title).toBe("");
+    expect(titledGlyph(undefined, "Stoner")).toBeNull();
   });
 });

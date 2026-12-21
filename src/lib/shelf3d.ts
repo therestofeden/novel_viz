@@ -43,6 +43,16 @@ export function shelfGlyph(b: { glyph: NovelAnalysis | null }): NovelAnalysis | 
   return b.glyph && hasEnoughDna(glyphAxes(b.glyph)) ? b.glyph : null;
 }
 
+/**
+ * The shared glyph with this shelf row's title on it. A book's colour comes
+ * from its title, and /shelf drew every book with a blank one, so the whole
+ * library came out in two reds (2026-12-01 to 2026-12-21). The row's own title
+ * is what the home shelf uses too, so a book has the same colour on both.
+ */
+export function titledGlyph(glyph: NovelAnalysis | null | undefined, title: string): NovelAnalysis | null {
+  return glyph ? { ...glyph, title } : null;
+}
+
 /** Square-cornered toggle used by the shelf's controls (filters + arrange). */
 export function shelfToggleClass(active: boolean): string {
   return cn(
