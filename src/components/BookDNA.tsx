@@ -97,6 +97,8 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
   const saveTimer = useRef<number | null>(null);
   // The take already stored for this book, so opening a page never saves.
   const savedRef = useRef<{ key: string | null | undefined; sig: string }>({ key: null, sig: "{}" });
+  // The take as it came from the server, to tell it from one the reader just made.
+  const loadedTakeRef = useRef<Partial<Record<DnaAxisId, number>> | null>(null);
 
   // Does Gemini's pick actually exist in NovelViz? An audit on 2026-09-07
   // found only 26% of stored recommendations name a book with a page, which
@@ -235,8 +237,9 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
     [perturbations, consensusPerturbations],
   );
 
-  const fetchDynamicRec = useCallback(async () => {
-    track("recommendation_clicked", { surface: "book_dna" });
+  // cachedOnly: read a stored answer if there is one, never pay for a new one.
+  const fetchDynamicRec = useCallback(async (cachedOnly = false) => {
+    if (!cachedOnly) track("recommendation_clicked", { surface: "book_dna" });
     setRecLoading(true);
     try {
       // Retrieve user's BYOK key from auth metadata (same pattern as AntiShelf/Index).
@@ -251,6 +254,7 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
           bookType: analysis.bookType,
           axes: effectiveAxes,
           cacheKey,
+          ...(cachedOnly ? { cached_only: true } : {}),
           ...(geminiKey ? { gemini_key: geminiKey } : {}),
         },
         signal: AbortSignal.timeout(RECOMMEND_TIMEOUT_MS),
@@ -271,7 +275,8 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
   useEffect(() => {
     if (Object.keys(perturbations).length === 0) return;
     if (recTimer.current) window.clearTimeout(recTimer.current);
-    recTimer.current = window.setTimeout(() => { fetchDynamicRec(); }, 1000);
+    const justLoaded = perturbations === loadedTakeRef.current;
+    recTimer.current = window.setTimeout(() => { fetchDynamicRec(justLoaded); }, 1000);
     return () => { if (recTimer.current) window.clearTimeout(recTimer.current); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [perturbations]);
@@ -404,6 +409,7 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
           }
         }
         savedRef.current = { key: cacheKey, sig: JSON.stringify(overridesFrom(next)) };
+        loadedTakeRef.current = next;
         setPerturbations(next);
       }
       setHydrated(true);

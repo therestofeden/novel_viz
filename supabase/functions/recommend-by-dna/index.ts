@@ -231,6 +231,15 @@ Deno.serve(async (req) => {
     });
   }
 
+  // 2026-12-21: a page opening with a saved take asks only for a stored answer.
+  // A new recommendation is paid for only when the reader moves something.
+  if (body?.cached_only === true) {
+    return new Response(JSON.stringify({ recommendation: null, cached: false }), {
+      status: 200,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
   // ---------- Dedup: coalesce concurrent calls for the same exact DNA point ----------
   // A genuine cache miss above doesn't mean no one else is computing this
   // exact point right now -- the 1s client debounce only stops one browser

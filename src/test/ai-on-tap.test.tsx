@@ -64,9 +64,23 @@ describe("AI calls on the book page wait for the reader", () => {
     m.saved = { axis_overrides: { [DNA_AXIS_IDS[0]]: 62.35 } };
     open();
     await screen.findByText(/Your take differs/);
-    await settle(900);
+    await settle(1300);
     expect(m.upsert).not.toHaveBeenCalled();
-    expect(m.invoke.mock.calls.filter(([n]) => String(n).startsWith("dna-consensus"))).toHaveLength(0);
+    // it may read a stored recommendation, but never ask for a new one
+    expect(m.invoke.mock.calls.length).toBeGreaterThan(0);
+    for (const [name, o] of m.invoke.mock.calls) {
+      expect(String(name)).toMatch(/^recommend-by-dna/);
+      expect(o.body.cached_only).toBe(true);
+    }
+  });
+
+  it("moving a quality does ask for a new recommendation", async () => {
+    open();
+    await screen.findByText("Map this book");
+    act(() => { window.dispatchEvent(new Event(OPEN_DNA_EVENT)); });
+    const bar = (await screen.findAllByRole("slider"))[0];
+    fireEvent.keyDown(bar, { key: "ArrowRight" });
+    await waitFor(() => expect(m.invoke.mock.calls.some(([n, o]) => String(n).startsWith("recommend-by-dna") && !o.body.cached_only)).toBe(true), { timeout: 3000 });
   });
 
   it("clearing a saved take is still saved", async () => {
