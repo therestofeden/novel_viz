@@ -42,6 +42,8 @@ export interface Relationship {
   description: string;
   /** Strength 1-5, used for edge weighting in the force layout. */
   strength?: number;
+  /** Position (0-100) from which this description no longer spoils anything. Maps made before 2026-12-21 don't have it. */
+  revealedAt?: number;
 }
 
 export interface PlotEvent {

@@ -151,11 +151,11 @@ export function classifyGeminiFailure(status: number, body: string): GeminiFailu
 export function describeGeminiFailure(reason: string | undefined): string | null {
   switch (reason as GeminiFailureReason | undefined) {
     case "quota_exhausted":
-      return "The AI service's API quota has run out. We've been notified — please try again later, or add your own Gemini API key in settings.";
+      return "NovelViz has reached its limit for new maps for now. We've been notified. Books already mapped still open, so please try again later.";
     case "auth_error":
-      return "The AI service needs reconfiguration on our end — we've been notified. In the meantime, you can add your own Gemini API key in settings to keep going.";
+      return "NovelViz can't reach its AI right now. We've been notified. Books already mapped still open, so please try again later.";
     case "daily_budget":
-      return "Daily AI budget reached — please try again tomorrow, or add your own Gemini API key in settings.";
+      return "NovelViz has reached today's limit for new maps. Books already mapped still open, so please try again tomorrow.";
     case "all_circuits_open":
     case "hard_ceiling":
       return "The AI service is temporarily unavailable after repeated errors. Please try again in a minute.";
@@ -760,7 +760,7 @@ export async function geminiFetchWithFallback(
       console.error(JSON.stringify({ spend: "daily_budget_exceeded", budget: DAILY_BUDGET_USD }));
       const dailyBudgetReason: GeminiFailureReason = "daily_budget";
       return new Response(
-        JSON.stringify({ error: "Daily AI budget reached — please try again tomorrow, or add your own Gemini API key in settings." }),
+        JSON.stringify({ error: "NovelViz has reached today's limit for new maps. Books already mapped still open, so please try again tomorrow." }),
         { status: 503, headers: { "Content-Type": "application/json", [GEMINI_FAILURE_REASON_HEADER]: dailyBudgetReason } },
       );
     }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, lazy, Suspense } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Loader2, Eye, EyeOff, Search } from "lucide-react";
+import { Loader2, Search } from "lucide-react";
 import { NovelVizLogo } from "@/components/NovelVizLogo";
 
 const ReactMarkdown = lazy(() => import("react-markdown"));
@@ -51,6 +51,10 @@ const RatingDistribution = lazy(() => import("@/components/RatingDistribution"))
 import { FeedbackButton } from "@/components/FeedbackButton";
 import { BookHero } from "@/components/BookHero";
 import { DnaTraits } from "@/components/DnaTraits";
+import { EssayGate } from "@/components/EssayGate";
+import { SpoilerStrip } from "@/components/SpoilerStrip";
+import type { ReadingStatus } from "@/components/ReadingStatusControl";
+import { useSpoilerView } from "@/hooks/useSpoilerView";
 import { fetchCoverUrl } from "@/lib/covers";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
@@ -98,8 +102,9 @@ const BookPage = () => {
 
   // View / spoiler state (mirrors Index)
   const [view, setView] = useState<"timeline" | "network" | "dna" | "concepts" | "ideas" | "chapters" | "takeaways">("network");
-  const [showSpoilers, setShowSpoilers] = useState(true);
-  const [progress, setProgress] = useState(100);
+  const [readingStatus, setReadingStatus] = useState<ReadingStatus | null>(null);
+  // 2026-12-21: held back by default (it opened with every spoiler showing).
+  const spoilers = useSpoilerView(cacheKey, readingStatus === "finished");
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
 
@@ -180,7 +185,8 @@ const BookPage = () => {
     };
   }, [cacheKey]);
 
-  const effectiveProgress = showSpoilers ? 100 : progress;
+  const { effectiveProgress } = spoilers;
+  const holdBack = !!analysis && isFiction(analysis) && !spoilers.everything;
 
   const highlightedCharacterIds = useMemo(() => {
     if (!analysis || !selectedEventId || !isFiction(analysis)) return [];
@@ -189,8 +195,8 @@ const BookPage = () => {
 
   const handleSelectEvent = (e: PlotEvent | null) => {
     setSelectedEventId(e?.id ?? null);
-    if (e && !showSpoilers && e.position > progress) {
-      setProgress(Math.min(100, e.position));
+    if (e && e.position > effectiveProgress) {
+      spoilers.setProgress(Math.min(100, e.position));
     }
   };
 
@@ -278,8 +284,8 @@ const BookPage = () => {
       <BookPageHeader />
 
       <main>
-        <BookHero analysis={analysis} cacheKey={cacheKey} coverUrl={coverUrl} slug={slug} />
-        <DnaTraits analysis={analysis} />
+        <BookHero analysis={analysis} cacheKey={cacheKey} coverUrl={coverUrl} slug={slug} onStatus={setReadingStatus} />
+        <DnaTraits analysis={analysis} hideEnding={holdBack} />
 
         {/* ===================== DNA — no longer a tab =====================
             Lifted out of the tab strip on 2026-09-07. DNA is the book's
@@ -295,7 +301,7 @@ const BookPage = () => {
         {analysis.dna?.axes?.length ? (
           <section id="dna-anchor" className="scroll-mt-4 border-b border-foreground">
             <Suspense fallback={<TabFallback />}>
-              <BookDNA analysis={analysis} cacheKey={cacheKey} />
+              <BookDNA analysis={analysis} cacheKey={cacheKey} hideEnding={holdBack} />
             </Suspense>
           </section>
         ) : null}
@@ -334,71 +340,9 @@ const BookPage = () => {
             </p>
           </div>
 
-        {/* ===================== SPOILER STRIP — fiction only ===================== */}
-        {isFiction(analysis) && (
-          <section className="ink-border-b grid grid-cols-12 items-stretch">
-            <div className="col-span-12 flex items-center gap-3 border-foreground px-4 py-3 md:col-span-3 md:border-r">
-              <button
-                onClick={() => setShowSpoilers((s) => !s)}
-                className={cn(
-                  "meta inline-flex items-center gap-2 border border-foreground px-3 py-2 transition-colors",
-                  showSpoilers
-                    ? "bg-card hover:bg-foreground/10"
-                    : "bg-primary text-primary-foreground",
-                )}
-              >
-                {showSpoilers ? (
-                  <><Eye className="h-3 w-3" /> Spoilers · ON</>
-                ) : (
-                  <><EyeOff className="h-3 w-3" /> Spoiler-Safe</>
-                )}
-              </button>
-            </div>
-            <div className="col-span-12 px-4 py-3 md:col-span-6">
-              {showSpoilers ? (
-                <div className="meta flex h-full items-center text-muted-foreground">
-                  Showing the entire book
-                </div>
-              ) : (
-                <div className="flex items-center gap-4">
-                  <span className="meta text-muted-foreground">Reading at</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={progress}
-                    onChange={(e) => setProgress(Number(e.target.value))}
-                    className="h-1 flex-1 accent-[hsl(var(--primary))]"
-                    aria-label="Reading progress"
-                  />
-                  <span className="display-num w-14 text-right text-lg">
-                    {Math.round(progress)}%
-                  </span>
-                </div>
-              )}
-            </div>
-            <div className="col-span-12 flex items-center gap-1 border-foreground px-4 py-3 md:col-span-3 md:border-l">
-              {[10, 25, 50, 75, 100].map((p) => (
-                <button
-                  key={p}
-                  onClick={() => {
-                    setShowSpoilers(false);
-                    setProgress(p);
-                  }}
-                  className={cn(
-                    "meta flex-1 border border-foreground px-2 py-1.5 transition-colors",
-                    !showSpoilers && Math.round(progress) === p
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-card hover:bg-foreground/10",
-                  )}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
+        {/* How far have you read: fiction only. Also drives the trait tiles
+            above and the essay below (2026-12-21). */}
+        {isFiction(analysis) && <SpoilerStrip view={spoilers} />}
 
         {/* ===================== VIEW TOGGLE ===================== */}
         <section className="ink-border-b flex items-center justify-between px-4 py-3">
@@ -418,7 +362,7 @@ const BookPage = () => {
                     )}
                   >
                     {v === "network"
-                      ? "Network"
+                      ? "Characters"
                       : v === "timeline"
                         ? "Timeline"
                         : "Takeaways"}
@@ -474,10 +418,7 @@ const BookPage = () => {
               <CharacterNetwork
                 analysis={analysis as FictionAnalysis}
                 progress={effectiveProgress}
-                onProgressChange={(next) => {
-                  setShowSpoilers(false);
-                  setProgress(next);
-                }}
+                onProgressChange={spoilers.setProgress}
                 cacheKey={cacheKey}
                 selectedCharacterId={selectedCharacterId}
                 onSelectCharacter={(id) => {
@@ -551,9 +492,11 @@ const BookPage = () => {
           </div>
           <div className="col-span-12 px-4 py-6 md:col-span-9 md:px-8 md:py-12">
             <div className="prose prose-sm max-w-3xl font-serif text-foreground prose-headings:font-sans prose-headings:font-bold prose-headings:tracking-tight prose-headings:text-foreground prose-strong:text-foreground prose-a:text-primary prose-a:no-underline hover:prose-a:underline md:prose-base">
-              <Suspense fallback={<MarkdownFallback />}>
-                <ReactMarkdown>{analysis.explanation}</ReactMarkdown>
-              </Suspense>
+              <EssayGate held={holdBack} bookKey={cacheKey}>
+                <Suspense fallback={<MarkdownFallback />}>
+                  <ReactMarkdown>{analysis.explanation}</ReactMarkdown>
+                </Suspense>
+              </EssayGate>
             </div>
           </div>
         </section>

@@ -7,6 +7,9 @@ import {
   REL_DEFAULT_STRENGTH,
   ROLE_WEIGHT,
 } from "@/lib/novel-types";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { LABEL_OFFSET, frame, initials, nameLines, separate, spread, type LabelMetrics } from "@/lib/network-layout";
+import { type MaskedRelationship, isAhead, maskRelationships, mayGiveAway, sceneLinks } from "@/lib/spoilers";
 import { cn } from "@/lib/utils";
 import { ZoomIn, ZoomOut, Maximize2, Play, Pause, X } from "lucide-react";
 
@@ -38,15 +41,18 @@ const REL_STYLE: Record<
   string,
   { tone: RelTone; dash?: string; label: string }
 > = {
-  family:       { tone: "positive", label: "FAMILY" },
-  romantic:     { tone: "positive", label: "ROMANTIC" },
-  friend:       { tone: "positive", label: "FRIEND" },
-  mentor:       { tone: "positive", label: "MENTOR" },
-  professional: { tone: "neutral",  dash: "2 4", label: "PROFESSIONAL" },
-  acquaintance: { tone: "neutral",  dash: "2 6", label: "ACQUAINTANCE" },
-  rival:        { tone: "negative", dash: "6 4", label: "RIVAL" },
-  antagonistic: { tone: "negative", dash: "6 4", label: "ANTAGONIST" },
+  family:       { tone: "positive", label: "Family" },
+  romantic:     { tone: "positive", label: "Romance" },
+  friend:       { tone: "positive", label: "Friends" },
+  mentor:       { tone: "positive", label: "Mentor" },
+  professional: { tone: "neutral",  dash: "2 4", label: "Work" },
+  acquaintance: { tone: "neutral",  dash: "2 6", label: "Acquaintances" },
+  rival:        { tone: "negative", dash: "6 4", label: "Rivals" },
+  antagonistic: { tone: "negative", dash: "6 4", label: "Enemies" },
 };
+/** The reader hasn't got far enough to be told what this one is. */
+const MASKED_STYLE = { tone: "neutral" as RelTone, dash: "2 4", label: "Connected" };
+const relStyle = (r: MaskedRelationship) => (r.masked ? MASKED_STYLE : REL_STYLE[r.type] || REL_STYLE.acquaintance);
 const toneColor = (tone: RelTone) =>
   tone === "positive"
     ? "hsl(var(--primary))"
@@ -63,10 +69,16 @@ interface Node {
   r: number;
   laneIdx: number;
   char: Character;
+  /** the name, broken into lines for under the circle */
+  lines: string[];
 }
 
-const W = 900;
-const H = 600;
+/* Two canvases. The phone one is narrower and taller with larger type: the
+   900-wide drawing squeezed onto a phone put names at about 5px. */
+const CANVAS = {
+  wide: { W: 900, H: 600, label: { fontSize: 12.5, lineHeight: 14.5, charWidth: 0.57 } as LabelMetrics },
+  phone: { W: 540, H: 760, label: { fontSize: 17, lineHeight: 19, charWidth: 0.57 } as LabelMetrics },
+};
 
 /** Tiny deterministic seeded RNG so layout is stable across rerenders. */
 function mulberry32(seed: number) {
@@ -95,6 +107,20 @@ export const CharacterNetwork = ({
   const [selectedRelIdx, setSelectedRelIdx] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
+  const contentRef = useRef<SVGGElement>(null);
+  const isMobile = useIsMobile();
+  const { W, H, label } = isMobile ? CANVAS.phone : CANVAS.wide;
+
+  // Relationships the reader hasn't reached keep their line and lose their story.
+  const rels = useMemo(
+    () => maskRelationships(analysis.relationships, analysis.events ?? [], progress),
+    [analysis.relationships, analysis.events, progress],
+  );
+  // Dotted "share a scene" lines for characters the map left unattached.
+  const scenes = useMemo(
+    () => sceneLinks(analysis.characters, analysis.relationships, analysis.events ?? []),
+    [analysis.characters, analysis.relationships, analysis.events],
+  );
 
   // Auto-play scrubber: ticks progress 0→100 over ~12s
   useEffect(() => {
@@ -139,9 +165,10 @@ export const CharacterNetwork = ({
         y: H / 2 + Math.sin(angle) * (ringR + jitter),
         vx: 0,
         vy: 0,
-        r: 14 + weight * 6,
+        r: 14 + weight * 5,
         laneIdx: idx,
         char: c,
+        lines: nameLines(c.name),
       };
     });
 
@@ -160,13 +187,19 @@ export const CharacterNetwork = ({
     nodes[protagonistIdx].y = H / 2;
 
     const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-    const edges = analysis.relationships
+    const edges = [
+      ...analysis.relationships.map((r) => ({
+        fromId: r.fromId,
+        toId: r.toId,
+        strength: r.strength ?? REL_DEFAULT_STRENGTH[r.type] ?? 2,
+      })),
+      ...scenes.map((l) => ({ fromId: l.fromId, toId: l.toId, strength: 1.5 })),
+    ]
       .map((r) => {
         const a = nodeMap.get(r.fromId);
         const b = nodeMap.get(r.toId);
         if (!a || !b) return null;
-        const strength = r.strength ?? REL_DEFAULT_STRENGTH[r.type] ?? 2;
-        return { a, b, strength };
+        return { a, b, strength: r.strength };
       })
       .filter((x): x is { a: Node; b: Node; strength: number } => !!x);
 
@@ -230,8 +263,9 @@ export const CharacterNetwork = ({
         n.y = Math.max(56, Math.min(H - 56, n.y));
       }
     }
-    return nodes;
-  }, [analysis, laneIndex]);
+    // The forces only know circles; make room for the names too.
+    return spread(separate(nodes, label, W, H), label, W, H);
+  }, [analysis, laneIndex, scenes, W, H, label]);
 
   const [nodes, setNodes] = useState(initialNodes);
   useEffect(() => setNodes(initialNodes), [initialNodes]);
@@ -244,7 +278,8 @@ export const CharacterNetwork = ({
     const pt = svg.createSVGPoint();
     pt.x = clientX;
     pt.y = clientY;
-    const ctm = svg.getScreenCTM();
+    // The drawing's own matrix, so dragging stays under the finger when zoomed.
+    const ctm = contentRef.current?.getScreenCTM() ?? svg.getScreenCTM();
     if (!ctm) return { x: 0, y: 0 };
     const p = pt.matrixTransform(ctm.inverse());
     return { x: p.x, y: p.y };
@@ -278,7 +313,14 @@ export const CharacterNetwork = ({
   };
 
   const isHidden = (c: Character) =>
-    typeof c.introducedAt === "number" && c.introducedAt > progress + 0.1;
+    typeof c.introducedAt === "number" && isAhead(c.introducedAt, progress);
+
+  // Frame whoever is on the map right now. Uses the settled layout, not the
+  // dragged one, so the view doesn't chase a character being moved.
+  const view = useMemo(
+    () => frame(initialNodes.filter((n) => !(typeof n.char.introducedAt === "number" && isAhead(n.char.introducedAt, progress))), label, W, H),
+    [initialNodes, progress, label, W, H],
+  );
 
   const focused = selectedCharacterId || hovered;
   const highlightSet = useMemo(
@@ -286,10 +328,12 @@ export const CharacterNetwork = ({
     [highlightedCharacterIds],
   );
 
+  // Moving the marker back past someone's first scene closes their panel too.
+  const met = (c: Character) => !isHidden(c);
   const focusedChar =
     (selectedCharacterId &&
-      analysis.characters.find((c) => c.id === selectedCharacterId)) ||
-    (hovered && analysis.characters.find((c) => c.id === hovered)) ||
+      analysis.characters.find((c) => c.id === selectedCharacterId && met(c))) ||
+    (hovered && analysis.characters.find((c) => c.id === hovered && met(c))) ||
     null;
 
   const charById = useMemo(() => {
@@ -299,17 +343,18 @@ export const CharacterNetwork = ({
   }, [analysis.characters]);
 
   const focusedRelationships = useMemo<
-    { rel: Relationship; other: Character; strength: number }[]
+    { rel: MaskedRelationship; other: Character; strength: number }[]
   >(() => {
     if (!focusedChar) return [];
-    const out: { rel: Relationship; other: Character; strength: number }[] = [];
-    for (const r of analysis.relationships) {
+    const out: { rel: MaskedRelationship; other: Character; strength: number }[] = [];
+    for (const r of rels) {
       let otherId: string | null = null;
       if (r.fromId === focusedChar.id) otherId = r.toId;
       else if (r.toId === focusedChar.id) otherId = r.fromId;
       if (!otherId) continue;
       const other = charById.get(otherId);
-      if (!other) continue;
+      // Someone the reader hasn't met yet used to be named here.
+      if (!other || (typeof other.introducedAt === "number" && isAhead(other.introducedAt, progress))) continue;
       out.push({
         rel: r,
         other,
@@ -317,7 +362,7 @@ export const CharacterNetwork = ({
       });
     }
     return out.sort((a, b) => b.strength - a.strength);
-  }, [focusedChar, analysis.relationships, charById]);
+  }, [focusedChar, rels, charById, progress]);
 
   const focusedEvents = useMemo(() => {
     if (!focusedChar) return [];
@@ -330,14 +375,12 @@ export const CharacterNetwork = ({
       .sort((a, b) => a.position - b.position);
   }, [focusedChar, analysis.events, progress]);
 
-  const selectedRel =
-    selectedRelIdx !== null ? analysis.relationships[selectedRelIdx] : null;
-  const selectedRelChars = selectedRel
-    ? {
-        a: charById.get(selectedRel.fromId) || null,
-        b: charById.get(selectedRel.toId) || null,
-      }
-    : null;
+  const selectedRelRaw =
+    selectedRelIdx !== null ? rels[selectedRelIdx] ?? null : null;
+  const relA = selectedRelRaw ? charById.get(selectedRelRaw.fromId) ?? null : null;
+  const relB = selectedRelRaw ? charById.get(selectedRelRaw.toId) ?? null : null;
+  const selectedRel = selectedRelRaw && relA && relB && met(relA) && met(relB) ? selectedRelRaw : null;
+  const selectedRelChars = selectedRel ? { a: relA, b: relB } : null;
   const selectedRelEvents = useMemo(() => {
     if (!selectedRel) return [];
     return analysis.events
@@ -350,10 +393,7 @@ export const CharacterNetwork = ({
       .sort((a, b) => a.position - b.position);
   }, [selectedRel, analysis.events, progress]);
 
-  /* ---------------------------------------------------------------------------
-   * Centrality — count of relationships divided by total. Drives the
-   * "Centrality" bar in the focus panel and the protagonist call-out.
-   * ------------------------------------------------------------------------- */
+  // Most-connected character(s) get the coloured ring.
   const centrality = useMemo(() => {
     const m = new Map<string, number>();
     for (const r of analysis.relationships) {
@@ -365,21 +405,28 @@ export const CharacterNetwork = ({
   }, [analysis.relationships]);
 
   const visibleCount = analysis.characters.filter((c) => !isHidden(c)).length;
-  const visibleRelCount = analysis.relationships.filter((r) => {
+  const hiddenCount = analysis.characters.length - visibleCount;
+  const visibleScenes = scenes.filter((l) => {
+    const a = charById.get(l.fromId);
+    const b = charById.get(l.toId);
+    return a && b && !isHidden(a) && !isHidden(b) && !isAhead(l.firstAt, progress);
+  });
+  const visibleRelCount = rels.filter((r) => {
     const a = charById.get(r.fromId);
     const b = charById.get(r.toId);
     return a && b && !isHidden(a) && !isHidden(b);
   }).length;
 
-  // The most adversarial active edge — surfaced as a footer call-out on the canvas.
+  // The strongest open conflict the reader already knows about, shown beside
+  // the map. It used to float over the canvas (and over characters), and told
+  // the end of the story at any point on the slider.
   const activeConflict = useMemo(() => {
-    const adv = analysis.relationships
+    const adv = rels
       .map((r) => {
         const a = charById.get(r.fromId);
         const b = charById.get(r.toId);
         if (!a || !b || isHidden(a) || isHidden(b)) return null;
-        const tone = REL_STYLE[r.type]?.tone ?? "neutral";
-        if (tone !== "negative") return null;
+        if (relStyle(r).tone !== "negative") return null;
         return {
           r,
           a,
@@ -387,29 +434,24 @@ export const CharacterNetwork = ({
           strength: r.strength ?? REL_DEFAULT_STRENGTH[r.type] ?? 2,
         };
       })
-      .filter(Boolean) as { r: Relationship; a: Character; b: Character; strength: number }[];
+      .filter(Boolean) as { r: MaskedRelationship; a: Character; b: Character; strength: number }[];
     if (adv.length === 0) return null;
     adv.sort((x, y) => y.strength - x.strength);
     return adv[0];
-  }, [analysis.relationships, charById, progress]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rels, charById, progress]);
 
   return (
     <div className="ink-border bg-card">
       {/* ============== HEADER ============== */}
       <div className="flex items-center justify-between gap-3 border-b border-foreground px-4 py-3 md:px-5">
         <div className="min-w-0">
-          <h3 className="truncate font-sans text-lg font-bold tracking-tight md:text-xl">
-            Character Network
-          </h3>
-          <div className="mt-1 hidden flex-wrap items-center gap-3 md:flex">
-            <span className="meta text-muted-foreground">
-              SYSTEM · FORCE-DIRECTED v2.4
-            </span>
-            <span className="meta text-muted-foreground">
-              DATA · {String(visibleCount).padStart(2, "0")} NODES /{" "}
-              {String(visibleRelCount).padStart(2, "0")} EDGES
-            </span>
-          </div>
+          <h3 className="truncate font-serif text-xl leading-tight md:text-2xl">Who is who</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {visibleCount} {visibleCount === 1 ? "character" : "characters"}
+            {visibleRelCount > 0 && `, ${visibleRelCount} ${visibleRelCount === 1 ? "relationship" : "relationships"}`}
+            {hiddenCount > 0 && `. ${hiddenCount} more to meet later`}
+          </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <ChromeBtn ariaLabel="Zoom out" onClick={() => setZoom((z) => Math.max(0.4, z - 0.2))}>
@@ -452,14 +494,17 @@ export const CharacterNetwork = ({
               // chrome above this panel) never collapse the network into an unusably
               // cramped strip; still caps at 620px so it doesn't dominate short desktop
               // windows either.
-              height: "max(360px, min(64vh, 620px))",
-              touchAction: "none",
+              height: isMobile ? "auto" : "max(360px, min(64vh, 620px))",
+              // On a phone at normal zoom a vertical swipe scrolls the page; the
+              // canvas used to swallow it, trapping readers inside the map.
+              touchAction: isMobile && zoom <= 1 ? "pan-y" : "none",
               cursor: panning ? "grabbing" : "grab",
             }}
             onPointerDown={(e) => onPointerDown(e)}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerLeave={onPointerUp}
+            onPointerCancel={onPointerUp}
             onClick={(e) => {
               if (e.target === svgRef.current) {
                 onSelectCharacter?.(null);
@@ -484,23 +529,52 @@ export const CharacterNetwork = ({
               transform={`translate(${pan.x} ${pan.y}) scale(${zoom})`}
               style={{ transformOrigin: "center" }}
             >
+            <g
+              ref={contentRef}
+              style={{
+                transform: `translate(${view.dx}px, ${view.dy}px) scale(${view.scale})`,
+                transition: "transform 0.6s cubic-bezier(0.22, 1, 0.36, 1)",
+              }}
+            >
               {/* edges */}
-              {analysis.relationships.map((r, i) => {
+              {visibleScenes.map((l) => {
+                const a = nodeById.get(l.fromId);
+                const b = nodeById.get(l.toId);
+                if (!a || !b) return null;
+                const on = focused && (focused === l.fromId || focused === l.toId);
+                const faded = (focused || selectedRelIdx !== null) && !on;
+                return (
+                  <line
+                    key={`scene-${l.fromId}-${l.toId}`}
+                    x1={a.x}
+                    y1={a.y}
+                    x2={b.x}
+                    y2={b.y}
+                    stroke="hsl(var(--foreground))"
+                    strokeWidth={on ? 1.8 : 1.1}
+                    strokeDasharray="1.5 5"
+                    strokeLinecap="round"
+                    opacity={faded ? 0.1 : on ? 0.9 : 0.5}
+                    style={{ pointerEvents: "none" }}
+                  />
+                );
+              })}
+              {rels.map((r, i) => {
                 const a = nodeById.get(r.fromId);
                 const b = nodeById.get(r.toId);
                 if (!a || !b) return null;
                 if (isHidden(a.char) || isHidden(b.char)) return null;
-                const style = REL_STYLE[r.type] || REL_STYLE.acquaintance;
-                const strength = r.strength ?? REL_DEFAULT_STRENGTH[r.type] ?? 2;
+                const style = relStyle(r);
+                const strength = r.masked ? 1 : r.strength ?? REL_DEFAULT_STRENGTH[r.type] ?? 2;
                 const isRelSelected = selectedRelIdx === i;
                 const isFocusEdge =
                   isRelSelected ||
                   (focused && (focused === r.fromId || focused === r.toId));
                 const isFaded =
                   (focused || selectedRelIdx !== null) && !isFocusEdge;
-                const stroke = toneColor(style.tone);
+                const stroke = r.masked ? "hsl(var(--foreground) / 0.75)" : toneColor(style.tone);
                 return (
-                  <g key={i} opacity={isFaded ? 0.08 : isFocusEdge ? 1 : 0.65}>
+                  <g key={i} opacity={isFaded ? 0.08 : isFocusEdge ? 1 : 0.8}>
                     {/* Wide invisible hit target for easier clicking */}
                     <line
                       x1={a.x}
@@ -523,7 +597,7 @@ export const CharacterNetwork = ({
                       y2={b.y}
                       stroke={stroke}
                       strokeWidth={
-                        isFocusEdge ? Math.max(2.4, strength * 0.85) : 0.8 + strength * 0.4
+                        isFocusEdge ? Math.max(2.4, strength * 0.85) : r.masked ? 1.5 : 1 + strength * 0.4
                       }
                       strokeDasharray={style.dash}
                       strokeLinecap="butt"
@@ -532,17 +606,21 @@ export const CharacterNetwork = ({
                       }
                       style={{ pointerEvents: "none" }}
                     />
-                    {isFocusEdge && (
+                    {/* only where the line is long enough to carry it: on short ones it
+                        landed on a name, and the panel says it anyway */}
+                    {isFocusEdge && !r.masked && Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r > label.fontSize * 10 && (
                       <text
                         x={(a.x + b.x) / 2}
                         y={(a.y + b.y) / 2 - 6}
                         textAnchor="middle"
-                        fontSize={9}
-                        fontFamily="'JetBrains Mono', ui-monospace, monospace"
-                        fontWeight={700}
-                        letterSpacing="0.12em"
-                        fill={stroke}
-                        style={{ pointerEvents: "none" }}
+                        fontSize={label.fontSize - 1}
+                        fontFamily="'Space Grotesk', system-ui, sans-serif"
+                        fontWeight={600}
+                        fill="hsl(var(--foreground))"
+                        stroke="hsl(var(--card))"
+                        strokeWidth={4}
+                        strokeLinejoin="round"
+                        style={{ pointerEvents: "none", paintOrder: "stroke" }}
                       >
                         {style.label}
                       </text>
@@ -562,7 +640,7 @@ export const CharacterNetwork = ({
                   const isHighlighted = highlightSet.has(c.id);
                   const isConnected =
                     focused &&
-                    analysis.relationships.some(
+                    [...rels, ...visibleScenes].some(
                       (r) =>
                         (r.fromId === focused && r.toId === c.id) ||
                         (r.toId === focused && r.fromId === c.id),
@@ -664,83 +742,47 @@ export const CharacterNetwork = ({
                         strokeWidth={strokeW}
                         pointerEvents="none"
                       />
-                      {/* index number on big nodes */}
-                      {n.r >= 22 && (
-                        <text
-                          x={n.x}
-                          y={n.y - 3}
-                          textAnchor="middle"
-                          fontFamily="'JetBrains Mono', ui-monospace, monospace"
-                          fontSize={9}
-                          fontWeight={500}
-                          fill={textColor}
-                          opacity={0.7}
-                          style={{ pointerEvents: "none" }}
-                        >
-                          {String(idx + 1).padStart(3, "0")}
-                        </text>
-                      )}
-                      {/* short name in-circle for protagonist & big roles */}
-                      {n.r >= 22 && (
-                        <text
-                          x={n.x}
-                          y={n.y + 9}
-                          textAnchor="middle"
-                          fontFamily="'Space Grotesk', system-ui, sans-serif"
-                          fontSize={Math.min(11, n.r / 2.2)}
-                          fontWeight={700}
-                          fill={textColor}
-                          letterSpacing="-0.01em"
-                          style={{ pointerEvents: "none", textTransform: "uppercase" }}
-                        >
-                          {shortLabel(c.name)}
-                        </text>
-                      )}
-                      {/* always-visible name plate beneath node */}
+                      {/* initials inside, the full name underneath: the first word cut to
+                          seven letters read "MR.", "MRS.", "ELIZABE" */}
                       <text
                         x={n.x}
-                        y={n.y + n.r + 14}
+                        y={n.y}
+                        dy="0.36em"
+                        textAnchor="middle"
+                        fontFamily="'Fraunces', Georgia, serif"
+                        fontSize={n.r * 0.78}
+                        fill={textColor}
+                        style={{ pointerEvents: "none" }}
+                        aria-hidden="true"
+                      >
+                        {initials(c.name)}
+                      </text>
+                      <text
+                        x={n.x}
                         textAnchor="middle"
                         fontFamily="'Space Grotesk', system-ui, sans-serif"
-                        fontSize={isFocused ? 12 : 10.5}
+                        fontSize={label.fontSize}
                         fontWeight={isFocused ? 700 : 500}
                         fill="hsl(var(--foreground))"
-                        style={{ pointerEvents: "none" }}
+                        stroke="hsl(var(--card))"
+                        strokeWidth={4}
+                        strokeLinejoin="round"
+                        style={{ pointerEvents: "none", paintOrder: "stroke" }}
                       >
-                        {c.name}
+                        {n.lines.map((line, li) => (
+                          <tspan key={li} x={n.x} y={n.y + n.r + LABEL_OFFSET + label.fontSize * 0.85 + li * label.lineHeight}>
+                            {line}
+                          </tspan>
+                        ))}
                       </text>
                     </motion.g>
                   );
                 })}
               </AnimatePresence>
             </g>
+            </g>
           </svg>
 
-          {/* Active conflict call-out */}
-          {activeConflict && !focusedChar && !selectedRel && (
-            <div className="pointer-events-none absolute bottom-4 left-4 max-w-[60%] border-l-2 border-destructive bg-background/85 pl-3 pr-2 py-1.5 backdrop-blur">
-              <div className="meta text-destructive">ACTIVE CONFLICT</div>
-              <div className="mt-0.5 font-sans text-sm font-semibold">
-                {activeConflict.a.name}
-                <span className="mx-1.5 text-muted-foreground">vs</span>
-                {activeConflict.b.name}
-              </div>
-              {activeConflict.r.description && (
-                <div className="meta mt-0.5 text-muted-foreground line-clamp-1">
-                  {activeConflict.r.description}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Hidden-by-spoiler badge */}
-          {analysis.characters.some(isHidden) && (
-            <div className="pointer-events-none absolute bottom-4 right-4 border border-foreground/30 bg-background/85 px-2.5 py-1 backdrop-blur">
-              <div className="meta text-muted-foreground">
-                {analysis.characters.filter(isHidden).length} hidden by spoiler shield
-              </div>
-            </div>
-          )}
         </div>
 
         {/* ---- Sidebar ---- */}
@@ -779,19 +821,13 @@ export const CharacterNetwork = ({
               >
                 <CharPanel
                   char={focusedChar}
-                  centrality={
-                    (centrality.byId.get(focusedChar.id) ?? 0) /
-                    Math.max(1, centrality.max)
-                  }
-                  isProtagonist={
-                    (centrality.byId.get(focusedChar.id) ?? 0) === centrality.max
-                  }
+                  holdNote={progress < 100 && mayGiveAway(focusedChar.description)}
                   relationships={focusedRelationships}
                   events={focusedEvents}
                   onSelectCharacter={(id) => onSelectCharacter?.(id)}
                   onSelectRelationship={(rel) => {
                     onSelectCharacter?.(null);
-                    setSelectedRelIdx(analysis.relationships.indexOf(rel));
+                    setSelectedRelIdx(rels.indexOf(rel));
                   }}
                   onSelectEventId={onSelectEventId}
                   onClear={
@@ -811,9 +847,9 @@ export const CharacterNetwork = ({
                 className="flex flex-1 flex-col"
               >
                 <Legend
-                  total={analysis.characters.length}
-                  visible={visibleCount}
-                  edges={visibleRelCount}
+                  conflict={activeConflict}
+                  hasScenes={visibleScenes.length > 0}
+                  hasMasked={rels.some((r) => r.masked)}
                 />
               </motion.div>
             )}
@@ -840,10 +876,8 @@ export const CharacterNetwork = ({
               )}
             </button>
             <div className="flex flex-col">
-              <span className="meta text-background/60">STORY PROGRESS</span>
-              <span className="font-sans text-xs font-bold uppercase tracking-wide">
-                {chapterLabel(progress)}
-              </span>
+              <span className="text-[13px] text-background/70">Watch the cast arrive</span>
+              <span className="text-sm font-semibold">{chapterLabel(progress)}</span>
             </div>
           </div>
 
@@ -891,9 +925,9 @@ export const CharacterNetwork = ({
 
           <div className="flex items-center justify-end gap-2">
             <span
-              className="font-mono text-2xl font-bold tabular-nums tracking-tight"
+              className="font-serif text-2xl tabular-nums"
             >
-              {String(Math.round(progress)).padStart(2, "0")}
+              {Math.round(progress)}
               <span className="text-sm text-background/50">%</span>
             </span>
           </div>
@@ -927,25 +961,55 @@ function ChromeBtn({
   );
 }
 
-function shortLabel(name: string): string {
-  // First word, uppercased, trimmed to 7 chars max — keeps in-circle text readable.
-  const first = name.split(/\s+/)[0] ?? name;
-  return first.length > 7 ? first.slice(0, 7) : first;
-}
-
 function chapterLabel(progress: number): string {
   // We don't know real chapter breaks; surface a friendly label.
-  if (progress <= 0) return "OPENING";
-  if (progress >= 100) return "RESOLUTION";
+  if (progress <= 0) return "The opening";
+  if (progress >= 100) return "The end";
   const part = Math.ceil(progress / 25);
-  const labels = ["EXPOSITION", "RISING ACTION", "TURN", "FALLING ACTION"];
-  return labels[Math.min(3, part - 1)] ?? "MIDPOINT";
+  const labels = ["First quarter", "Second quarter", "Third quarter", "Last quarter"];
+  return labels[Math.min(3, part - 1)];
+}
+
+const ROLE_WORDS: Record<string, string> = {
+  protagonist: "Main character",
+  deuteragonist: "Second lead",
+  antagonist: "Antagonist",
+  supporting: "Supporting character",
+  minor: "Minor character",
+  narrator: "Narrator",
+};
+
+const PanelHeading = ({ children }: { children: React.ReactNode }) => (
+  <h5 className="border-b border-foreground/25 pb-1.5 text-sm font-semibold">{children}</h5>
+);
+
+function EventLinks({
+  events,
+  onSelectEventId,
+}: {
+  events: { id: string; position: number; title: string }[];
+  onSelectEventId: (id: string) => void;
+}) {
+  return (
+    <ul className="mt-2">
+      {events.map((ev) => (
+        <li key={ev.id}>
+          <button
+            onClick={() => onSelectEventId(ev.id)}
+            className="flex w-full items-baseline gap-2.5 py-1.5 text-left hover:underline"
+          >
+            <span className="w-9 flex-none text-[13px] tabular-nums text-muted-foreground">{Math.round(ev.position)}%</span>
+            <span className="text-[15px] leading-snug">{ev.title}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function CharPanel({
   char,
-  centrality,
-  isProtagonist,
+  holdNote,
   relationships,
   events,
   onSelectCharacter,
@@ -954,98 +1018,64 @@ function CharPanel({
   onClear,
 }: {
   char: Character;
-  centrality: number;
-  isProtagonist: boolean;
-  relationships: { rel: Relationship; other: Character; strength: number }[];
+  /** the note names a fate and the reader isn't there yet */
+  holdNote: boolean;
+  relationships: { rel: MaskedRelationship; other: Character; strength: number }[];
   events: { id: string; position: number; title: string }[];
   onSelectCharacter: (id: string) => void;
-  onSelectRelationship: (rel: Relationship) => void;
+  onSelectRelationship: (rel: MaskedRelationship) => void;
   onSelectEventId?: (id: string) => void;
   onClear?: () => void;
 }) {
   return (
     <>
-      <div className="border-b border-foreground p-5">
+      <div className="border-b border-foreground/25 p-5">
         <div className="flex items-start justify-between gap-2">
-          <div className="meta text-primary tracking-[0.2em]">
-            {isProtagonist ? "PROTAGONIST" : "FOCUS PROFILE"}
-          </div>
+          <h4 className="font-serif text-2xl leading-tight">{char.name}</h4>
           {onClear && (
             <button
               onClick={onClear}
               aria-label="Clear selection"
-              className="text-muted-foreground hover:text-foreground"
+              className="-mr-2 -mt-2 flex h-11 w-11 flex-none items-center justify-center text-muted-foreground hover:text-foreground"
             >
               <X className="h-4 w-4" />
             </button>
           )}
         </div>
-        <h4 className="mt-2 font-sans text-2xl font-bold leading-tight">
-          {char.name}
-        </h4>
-        <div className="meta mt-1 text-muted-foreground uppercase">
-          {char.role}
-        </div>
+        <div className="mt-1 text-sm text-muted-foreground">{ROLE_WORDS[char.role] ?? char.role}</div>
         {char.description && (
-          <p className="mt-3 font-serif text-sm italic leading-relaxed text-muted-foreground">
-            {char.description}
+          <p className={cn("mt-3 text-[15px] leading-relaxed", holdNote && "text-muted-foreground")}>
+            {holdNote ? "This note gives something away. It opens once you've finished the book." : char.description}
           </p>
         )}
       </div>
 
       <div className="space-y-6 overflow-y-auto p-5">
-        <section>
-          <div className="meta border-b border-foreground pb-1.5 text-foreground tracking-widest">
-            KEY METRICS
-          </div>
-          <Metric label="Centrality" value={centrality} tone="primary" />
-          <Metric
-            label="Bonds"
-            value={Math.min(1, relationships.length / 6)}
-            tone="ink"
-            display={`${relationships.length}`}
-          />
-          {events.length > 0 && (
-            <Metric
-              label="Appearances"
-              value={Math.min(1, events.length / 12)}
-              tone="ink"
-              display={`${events.length}`}
-            />
-          )}
-        </section>
-
         {relationships.length > 0 && (
           <section>
-            <div className="meta border-b border-foreground pb-1.5 text-foreground tracking-widest">
-              PRIMARY BONDS
-            </div>
-            <ul className="mt-3 space-y-2.5">
-              {relationships.slice(0, 8).map(({ rel, other, strength }, i) => {
-                const style = REL_STYLE[rel.type] || REL_STYLE.acquaintance;
-                const dot = toneColor(style.tone);
+            <PanelHeading>Connected to</PanelHeading>
+            <ul className="mt-2">
+              {relationships.slice(0, 8).map(({ rel, other }, i) => {
+                const style = relStyle(rel);
                 return (
                   <li key={`${other.id}-${i}`} className="flex items-center gap-2.5">
                     <span
                       aria-hidden
                       className="h-2 w-2 shrink-0"
-                      style={{ backgroundColor: dot }}
+                      style={{ backgroundColor: toneColor(style.tone) }}
                     />
                     <button
                       onClick={() => onSelectCharacter(other.id)}
-                      className="font-sans text-xs font-semibold uppercase tracking-tight transition-colors hover:text-primary"
+                      className="min-w-0 py-1.5 text-left text-[15px] font-medium hover:underline"
                     >
                       {other.name}
                     </button>
                     <button
                       onClick={() => onSelectRelationship(rel)}
-                      className="meta ml-auto text-muted-foreground hover:text-foreground"
-                      title={rel.description || style.label}
+                      className="ml-auto flex-none py-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                      aria-label={`${style.label}: how ${char.name} and ${other.name} are connected`}
                     >
                       {style.label}
-                      <span className="ml-1.5 opacity-60">
-                        {String(strength).padStart(1, "0")}/5
-                      </span>
                     </button>
                   </li>
                 );
@@ -1056,63 +1086,12 @@ function CharPanel({
 
         {events.length > 0 && onSelectEventId && (
           <section>
-            <div className="meta border-b border-foreground pb-1.5 text-foreground tracking-widest">
-              APPEARS IN
-            </div>
-            <ul className="mt-3 space-y-1.5">
-              {events.slice(0, 6).map((ev) => (
-                <li key={ev.id}>
-                  <button
-                    onClick={() => onSelectEventId(ev.id)}
-                    className="block w-full text-left transition-colors hover:text-primary"
-                  >
-                    <span className="meta mr-2 text-muted-foreground">
-                      {String(Math.round(ev.position)).padStart(2, "0")}%
-                    </span>
-                    <span className="font-serif text-sm italic">{ev.title}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <PanelHeading>Appears in</PanelHeading>
+            <EventLinks events={events.slice(0, 6)} onSelectEventId={onSelectEventId} />
           </section>
         )}
       </div>
     </>
-  );
-}
-
-function Metric({
-  label,
-  value,
-  tone,
-  display,
-}: {
-  label: string;
-  value: number;
-  tone: "primary" | "ink";
-  display?: string;
-}) {
-  const pct = Math.max(0, Math.min(1, value)) * 100;
-  return (
-    <div className="mt-3 space-y-1.5">
-      <div className="flex items-end justify-between">
-        <span className="meta text-muted-foreground">{label}</span>
-        <span className="font-mono text-xs font-medium">
-          {display ?? value.toFixed(2)}
-        </span>
-      </div>
-      <div className="h-[3px] w-full bg-foreground/10">
-        <motion.div
-          initial={{ width: 0 }}
-          animate={{ width: `${pct}%` }}
-          transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-          className={cn(
-            "h-full",
-            tone === "primary" ? "bg-primary" : "bg-foreground",
-          )}
-        />
-      </div>
-    </div>
   );
 }
 
@@ -1125,7 +1104,7 @@ function RelPanel({
   onSelectEventId,
   onClose,
 }: {
-  rel: Relationship;
+  rel: MaskedRelationship;
   a: Character;
   b: Character;
   events: { id: string; position: number; title: string }[];
@@ -1133,72 +1112,40 @@ function RelPanel({
   onSelectEventId?: (id: string) => void;
   onClose: () => void;
 }) {
-  const style = REL_STYLE[rel.type] || REL_STYLE.acquaintance;
-  const strength = rel.strength ?? REL_DEFAULT_STRENGTH[rel.type] ?? 2;
-  const tone = toneColor(style.tone);
+  const style = relStyle(rel);
   return (
     <>
-      <div className="border-b border-foreground p-5">
+      <div className="border-b border-foreground/25 p-5">
         <div className="flex items-start justify-between gap-2">
-          <div className="meta tracking-[0.2em]" style={{ color: tone }}>
-            RELATIONSHIP · {style.label}
-          </div>
+          <h4 className="font-serif text-xl leading-snug">
+            <button onClick={() => onSelectCharacter(a.id)} className="text-left underline-offset-4 hover:underline">
+              {a.name}
+            </button>
+            <span className="text-muted-foreground"> and </span>
+            <button onClick={() => onSelectCharacter(b.id)} className="text-left underline-offset-4 hover:underline">
+              {b.name}
+            </button>
+          </h4>
           <button
             onClick={onClose}
             aria-label="Close relationship"
-            className="text-muted-foreground hover:text-foreground"
+            className="-mr-2 -mt-2 flex h-11 w-11 flex-none items-center justify-center text-muted-foreground hover:text-foreground"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="mt-3 flex items-center gap-2">
-          <button
-            onClick={() => onSelectCharacter(a.id)}
-            className="font-sans text-base font-bold underline-offset-2 hover:underline"
-          >
-            {a.name}
-          </button>
-          <span
-            aria-hidden
-            className="inline-block h-px flex-1"
-            style={{ backgroundColor: tone }}
-          />
-          <button
-            onClick={() => onSelectCharacter(b.id)}
-            className="font-sans text-base font-bold underline-offset-2 hover:underline"
-          >
-            {b.name}
-          </button>
+        <div className="mt-1.5 flex items-center gap-2 text-sm text-muted-foreground">
+          <span aria-hidden className="h-2 w-2" style={{ backgroundColor: toneColor(style.tone) }} />
+          {style.label}
         </div>
-        <div className="meta mt-2 text-muted-foreground">
-          STRENGTH · {strength}/5
-        </div>
-        {rel.description && (
-          <p className="mt-3 font-serif text-sm italic leading-relaxed">
-            {rel.description}
-          </p>
-        )}
+        <p className={cn("mt-3 text-[15px] leading-relaxed", rel.masked && "text-muted-foreground")}>
+          {rel.masked ? "How they're connected gives something away. It opens as you read on." : rel.description}
+        </p>
       </div>
       {events.length > 0 && onSelectEventId && (
         <div className="overflow-y-auto p-5">
-          <div className="meta border-b border-foreground pb-1.5 tracking-widest">
-            SHARED EVENTS
-          </div>
-          <ul className="mt-3 space-y-1.5">
-            {events.slice(0, 8).map((ev) => (
-              <li key={ev.id}>
-                <button
-                  onClick={() => onSelectEventId(ev.id)}
-                  className="block w-full text-left transition-colors hover:text-primary"
-                >
-                  <span className="meta mr-2 text-muted-foreground">
-                    {String(Math.round(ev.position)).padStart(2, "0")}%
-                  </span>
-                  <span className="font-serif text-sm italic">{ev.title}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <PanelHeading>Together in</PanelHeading>
+          <EventLinks events={events.slice(0, 8)} onSelectEventId={onSelectEventId} />
         </div>
       )}
     </>
@@ -1206,85 +1153,61 @@ function RelPanel({
 }
 
 function Legend({
-  total,
-  visible,
-  edges,
+  conflict,
+  hasScenes,
+  hasMasked,
 }: {
-  total: number;
-  visible: number;
-  edges: number;
+  conflict: { r: MaskedRelationship; a: Character; b: Character } | null;
+  hasScenes: boolean;
+  hasMasked: boolean;
 }) {
   return (
     <div className="space-y-6 p-5">
-      <div>
-        <div className="meta text-primary tracking-[0.2em]">
-          NETWORK OVERVIEW
+      <p className="text-[15px] leading-relaxed">
+        Tap a character to see who they are and where they appear. Tap a line to see how two people are connected.
+      </p>
+
+      {conflict && (
+        <div>
+          <PanelHeading>The main conflict</PanelHeading>
+          <p className="mt-2.5 font-serif text-lg leading-snug">
+            {conflict.a.name} <span className="text-muted-foreground">and</span> {conflict.b.name}
+          </p>
+          {conflict.r.description && (
+            <p className="mt-1 text-[15px] leading-relaxed text-muted-foreground">{conflict.r.description}</p>
+          )}
         </div>
-        <div className="mt-2 font-serif text-base italic leading-snug text-muted-foreground">
-          Hover or tap a character to read their dossier. Click an edge to
-          inspect the relationship.
-        </div>
-      </div>
+      )}
 
       <div>
-        <div className="meta border-b border-foreground pb-1.5 tracking-widest">
-          AT A GLANCE
-        </div>
-        <div className="mt-3 grid grid-cols-3 gap-3">
-          <Stat label="Visible" value={visible} sub={`of ${total}`} />
-          <Stat label="Edges" value={edges} />
-          <Stat label="Hidden" value={total - visible} />
-        </div>
-      </div>
-
-      <div>
-        <div className="meta border-b border-foreground pb-1.5 tracking-widest">
-          EDGE LEGEND
-        </div>
-        <ul className="mt-3 space-y-2">
-          <LegendRow tone="positive" label="Family · Friend · Romantic · Mentor" />
-          <LegendRow tone="negative" label="Rival · Antagonist" />
-          <LegendRow tone="neutral" label="Professional · Acquaintance" />
+        <PanelHeading>What the lines mean</PanelHeading>
+        <ul className="mt-3 space-y-2.5">
+          <LegendRow tone="positive" label="Family, friends, lovers, mentors" />
+          <LegendRow tone="negative" label="Rivals and enemies" />
+          <LegendRow tone="neutral" label={hasMasked ? "Work, acquaintances, or not revealed yet" : "Work and acquaintances"} />
+          {hasScenes && <LegendRow tone="neutral" dash="1.5 5" label="Share a scene" />}
         </ul>
       </div>
     </div>
   );
 }
 
-function Stat({
-  label,
-  value,
-  sub,
-}: {
-  label: string;
-  value: number;
-  sub?: string;
-}) {
-  return (
-    <div className="border border-foreground p-2.5">
-      <div className="display-num text-2xl">{String(value).padStart(2, "0")}</div>
-      <div className="meta mt-0.5 text-muted-foreground">{label}</div>
-      {sub && <div className="meta text-muted-foreground/70">{sub}</div>}
-    </div>
-  );
-}
-
-function LegendRow({ tone, label }: { tone: RelTone; label: string }) {
-  const color = toneColor(tone);
+function LegendRow({ tone, label, dash }: { tone: RelTone; label: string; dash?: string }) {
   return (
     <li className="flex items-center gap-3">
-      <svg width="48" height="6" className="shrink-0">
+      <svg width="40" height="6" className="shrink-0" aria-hidden="true">
         <line
-          x1="0"
+          x1="1"
           y1="3"
-          x2="48"
+          x2="39"
           y2="3"
-          stroke={color}
+          stroke={toneColor(tone)}
           strokeWidth={2}
-          strokeDasharray={tone === "positive" ? undefined : tone === "negative" ? "6 4" : "2 5"}
+          strokeLinecap={dash ? "round" : undefined}
+          strokeDasharray={dash ?? (tone === "positive" ? undefined : tone === "negative" ? "6 4" : "2 5")}
         />
       </svg>
-      <span className="meta text-muted-foreground">{label}</span>
+      <span className="text-sm text-muted-foreground">{label}</span>
     </li>
   );
 }

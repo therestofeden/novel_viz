@@ -91,6 +91,7 @@ export function DnaNeighbourhood({
   // Fetch the full set but show a short list: six rows is a screen on its own,
   // and this sits directly under an already-dense DNA band.
   const [showAll, setShowAll] = useState(false);
+  const [showMethod, setShowMethod] = useState(false);
   const reqId = useRef(0);
 
   const AXIS_META = nonFiction
@@ -195,16 +196,27 @@ export function DnaNeighbourhood({
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-muted-foreground">
           {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
           {subtitle ?? (isPerturbed ? "Re-ranked for your take" : "Measured across twelve axes")}
-          <a
-            href={SIMILARITY_DOC_URL}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={() => setShowMethod((v) => !v)}
+            aria-expanded={showMethod}
+            aria-controls="dna-method"
             className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
           >
             How we measure
-          </a>
+          </button>
         </span>
       </div>
+      {showMethod && (
+        <p id="dna-method" className="mt-3 max-w-[68ch] border-l-2 border-foreground/40 pl-3 text-[15px] leading-relaxed text-foreground/80">
+          Every book is scored from 0 to 100 on twelve qualities. The closer two books sit on all twelve, the higher the
+          match: 84% means they are about 16 points apart on a typical one. &ldquo;Our pick&rdquo; is different: it is a
+          suggestion written by AI.{" "}
+          <a href={SIMILARITY_DOC_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
+            The full method
+          </a>
+        </p>
+      )}
 
       <ol className="relative -mx-4 mt-5 flex snap-x gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:none] md:mx-0 md:mt-7 md:grid md:grid-cols-4 md:gap-x-5 md:gap-y-8 md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden">
         {lead}
@@ -251,7 +263,7 @@ export function DnaNeighbourhood({
           type="button"
           onClick={() => setShowAll((v) => !v)}
           aria-expanded={showAll}
-          className="mt-4 min-h-[44px] text-sm text-[hsl(var(--primary-dark))] underline-offset-4 hover:underline"
+          className="mt-4 min-h-[44px] text-sm text-[hsl(var(--primary-dark))] underline-offset-4 dark:text-primary hover:underline"
         >
           {showAll ? "Show fewer" : `Show all ${shown.length} neighbours`}
         </button>

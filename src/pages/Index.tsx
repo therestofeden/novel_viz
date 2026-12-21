@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, lazy, Suspense, FormEvent } from "react";
 import { functionUrl } from "@/lib/functions-url";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Loader2, Search, RefreshCw, Eye, EyeOff, Key } from "lucide-react";
+import { Loader2, Search, RefreshCw, Key } from "lucide-react";
 import { NovelVizLogo } from "@/components/NovelVizLogo";
 import { MagneticButton } from "@/lib/motion";
 
@@ -76,6 +76,11 @@ import { GLYPH_SELECT } from "@/lib/shelf3d";
 import { CoverPlate } from "@/components/CoverPlate";
 import { fetchCoverUrl } from "@/lib/covers";
 import { GeminiKeyDialog } from "@/components/GeminiKeyDialog";
+import { EssayGate } from "@/components/EssayGate";
+import { SpoilerStrip } from "@/components/SpoilerStrip";
+import type { ReadingStatus } from "@/components/ReadingStatusControl";
+import { useSpoilerView } from "@/hooks/useSpoilerView";
+import { tokenOverlap } from "@/lib/token-overlap";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -600,14 +605,7 @@ const Index = () => {
       else if (h.includes(norm)) score = 200;
       else if (qTokens.length >= 2) {
         // Tier 2: token-overlap fuzzy — handles "love at the time" ≈ "love in the time"
-        const hWords = h.split(" ");
-        const hSet = new Set(hWords);
-        let matched = 0;
-        for (const qt of qTokens) {
-          if (hSet.has(qt)) matched++;
-          else if (hWords.some((hw) => hw.startsWith(qt) || qt.startsWith(hw))) matched += 0.6;
-        }
-        const overlap = matched / qTokens.length;
+        const overlap = tokenOverlap(qTokens, h);
         if (overlap >= 0.6) score = Math.round(overlap * 180); // max ~180, below all Tier-1 scores
       }
       if (score === 0) continue;
@@ -790,8 +788,6 @@ const Index = () => {
   };
 
   // Shared cross-view state
-  const [progress, setProgress] = useState(100);
-  const [showSpoilers, setShowSpoilers] = useState(true);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
 
@@ -813,6 +809,9 @@ const Index = () => {
   const [preambleText, setPreambleText] = useState<string>("");
   const [cachedHit, setCachedHit] = useState(false);
   const [cacheKey, setCacheKey] = useState<string | null>(null);
+  const [readingStatus, setReadingStatus] = useState<ReadingStatus | null>(null);
+  // 2026-12-21: spoilers are held back by default, same as the book page.
+  const spoilers = useSpoilerView(cacheKey, readingStatus === "finished");
   const [slug, setSlug] = useState<string | null>(null);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const { user, geminiKey } = useAuth();
@@ -1143,9 +1142,9 @@ const Index = () => {
           throw new Error(msg);
         }
         if (resp.status === 429 && msg === "Something went wrong") msg = "Rate limit reached. Please try again in a moment.";
-        if (resp.status === 402) msg = user
-          ? "This book isn't cached yet and no server API key is configured. Add your Gemini key via the key button above."
-          : "This book isn't in our library yet. Sign in and add a Gemini API key to analyze it, or try one of the suggested titles.";
+        if (resp.status === 402) {
+          msg = "We can't map new books right now. Books already in NovelViz still open, so try again later or pick another title.";
+        }
         if (isTransientStatus(resp.status)) {
           throw new TransientStreamError("The backend is warming up. Please retry in a few seconds.");
         }
@@ -1280,8 +1279,8 @@ const Index = () => {
 
       if (result.confidence === "unknown_work") {
         toast.error(
-          "This book may be too recent for our AI, or the title wasn't recognized. " +
-          "Try adding the author's name (e.g. \"Book Title by Author Name\") or add your Gemini API key to unlock extended analysis.",
+          "We couldn't recognise this book. It may be very new, or the title may be spelled differently. " +
+          "Try adding the author's name, for example \"Pale Fire by Vladimir Nabokov\".",
           { duration: 7000 }
         );
         if (!isRefine) setAnalysis(null);
@@ -1387,12 +1386,13 @@ const Index = () => {
   const handleSelectEvent = (e: PlotEvent | null) => {
     setSelectedEventId(e?.id ?? null);
     // Auto-snap progress so the selected event isn't behind the spoiler shield
-    if (e && showSpoilers === false && e.position > progress) {
-      setProgress(Math.min(100, e.position));
+    if (e && e.position > effectiveProgress) {
+      spoilers.setProgress(Math.min(100, e.position));
     }
   };
 
-  const effectiveProgress = showSpoilers ? 100 : progress;
+  const { effectiveProgress } = spoilers;
+  const holdBack = !!analysis && isFiction(analysis) && !spoilers.everything;
 
   const highlightedCharacterIds = useMemo(() => {
     if (!analysis || !selectedEventId || !isFiction(analysis)) return [];
@@ -1467,7 +1467,7 @@ const Index = () => {
                     >
                       <li className="meta flex items-center gap-2 px-4 py-3 text-muted-foreground">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Searching Open Library…
+                        Searching…
                       </li>
                     </ul>
                   )}
@@ -1478,8 +1478,8 @@ const Index = () => {
                       className="ink-border absolute left-0 right-0 top-full z-20 mt-[-1px] overflow-y-auto bg-card"
                       style={dropdownMaxHeight ? { maxHeight: dropdownMaxHeight } : undefined}
                     >
-                      <li className="meta border-b border-foreground/30 bg-background px-4 py-2 text-muted-foreground">
-                        Not in search index — analyze directly
+                      <li className="border-b border-foreground/30 bg-background px-4 py-2 text-sm text-muted-foreground">
+                        We couldn't find that title. If it's spelled right, you can still map it.
                       </li>
                       <li role="option">
                         <button
@@ -1491,7 +1491,7 @@ const Index = () => {
                           className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-foreground/10"
                         >
                           <span className="font-serif italic flex-1 truncate">{title.trim()}</span>
-                          <span className="meta text-muted-foreground shrink-0">→ Analyze directly</span>
+                          <span className="shrink-0 text-sm font-medium">Map it</span>
                         </button>
                       </li>
                     </ul>
@@ -1504,7 +1504,7 @@ const Index = () => {
                       style={dropdownMaxHeight ? { maxHeight: dropdownMaxHeight } : undefined}
                     >
                       <li className="meta flex items-center justify-between border-b border-foreground/30 bg-background px-4 py-2 text-muted-foreground">
-                        <span>Matches · Open Library</span>
+                        <span>Matches</span>
                         <span>↑↓ Enter</span>
                       </li>
                       {suggestions.map((s, i) => (
@@ -1686,7 +1686,10 @@ const Index = () => {
             <span className="font-serif text-xl font-medium tracking-[-0.01em]">NovelViz</span>
           </button>
           <nav className="ml-auto flex items-center gap-1">
-            {user && (
+            {/* 2026-12-21: only for the few accounts that already saved their own
+                key, so they can still change or remove it. Everyone else saw an
+                "API key" button that meant nothing to them. */}
+            {user && geminiKey && (
               <button
                 onClick={() => setGeminiDialogOpen(true)}
                 className={`flex min-h-[44px] items-center gap-2 px-3 text-sm font-medium hover:underline ${geminiKey ? "text-green-700 dark:text-green-400" : "text-muted-foreground"}`}
@@ -1864,6 +1867,7 @@ const Index = () => {
               cacheKey={cacheKey}
               coverUrl={coverUrl}
               slug={slug ?? undefined}
+              onStatus={setReadingStatus}
               extraActions={
                 activeRefinement ? (
                   <div className="meta inline-flex items-center gap-2 border border-foreground bg-foreground px-3 py-1.5 text-background">
@@ -1872,7 +1876,7 @@ const Index = () => {
                 ) : null
               }
             />
-            <DnaTraits analysis={analysis} />
+            <DnaTraits analysis={analysis} hideEnding={holdBack} />
 
             {/* ===================== DNA — no longer a tab =====================
                 See the matching note in BookPage.tsx (2026-09-07): DNA is the
@@ -1881,74 +1885,12 @@ const Index = () => {
             {analysis.dna?.axes?.length ? (
               <section id="dna-anchor" className="scroll-mt-4 border-b border-foreground">
                 <Suspense fallback={<TabFallback />}>
-                  <BookDNA analysis={analysis} cacheKey={cacheKey} />
+                  <BookDNA analysis={analysis} cacheKey={cacheKey} hideEnding={holdBack} />
                 </Suspense>
               </section>
             ) : null}
 
-            {/* ===================== SPOILER STRIP — fiction only ===================== */}
-            {isFiction(analysis) && <section className="ink-border-b grid grid-cols-12 items-stretch">
-              <div className="col-span-12 flex items-center gap-3 border-foreground px-4 py-3 md:col-span-3 md:border-r">
-                <button
-                  onClick={() => setShowSpoilers((s) => !s)}
-                  className={cn(
-                    "meta inline-flex items-center gap-2 border border-foreground px-3 py-2 transition-colors",
-                    showSpoilers
-                      ? "bg-card hover:bg-foreground/10"
-                      : "bg-primary text-primary-foreground",
-                  )}
-                >
-                  {showSpoilers ? (
-                    <><Eye className="h-3 w-3" /> Spoilers · ON</>
-                  ) : (
-                    <><EyeOff className="h-3 w-3" /> Spoiler-Safe</>
-                  )}
-                </button>
-              </div>
-              <div className="col-span-12 px-4 py-3 md:col-span-6">
-                {showSpoilers ? (
-                  <div className="meta flex h-full items-center text-muted-foreground">
-                    Showing the entire book
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-4">
-                    <span className="meta text-muted-foreground">Reading at</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={progress}
-                      onChange={(e) => setProgress(Number(e.target.value))}
-                      className="h-1 flex-1 accent-[hsl(var(--primary))]"
-                      aria-label="Reading progress"
-                    />
-                    <span className="display-num w-14 text-right text-lg">
-                      {Math.round(progress)}%
-                    </span>
-                  </div>
-                )}
-              </div>
-              <div className="col-span-12 flex items-center gap-1 border-foreground px-4 py-3 md:col-span-3 md:border-l">
-                {[10, 25, 50, 75, 100].map((p) => (
-                  <button
-                    key={p}
-                    onClick={() => {
-                      setShowSpoilers(false);
-                      setProgress(p);
-                    }}
-                    className={cn(
-                      "meta flex-1 border border-foreground px-2 py-1.5 transition-colors",
-                      !showSpoilers && Math.round(progress) === p
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-card hover:bg-foreground/10",
-                    )}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
-            </section>}
+            {isFiction(analysis) && <SpoilerStrip view={spoilers} />}
 
             {/* ===================== VIEW TOGGLE ===================== */}
             <section className="ink-border-b flex items-center justify-between px-4 py-3">
@@ -1968,7 +1910,7 @@ const Index = () => {
                       )}
                     >
                       {v === "network"
-                        ? "01 · Network"
+                        ? "01 · Characters"
                         : v === "timeline"
                           ? "02 · Timeline"
                           : "03 · Takeaways"}
@@ -2037,10 +1979,7 @@ const Index = () => {
                     <CharacterNetwork
                       analysis={analysis as FictionAnalysis}
                       progress={effectiveProgress}
-                      onProgressChange={(next) => {
-                        setShowSpoilers(false);
-                        setProgress(next);
-                      }}
+                      onProgressChange={spoilers.setProgress}
                       cacheKey={cacheKey}
                       selectedCharacterId={selectedCharacterId}
                       onSelectCharacter={(id) => {
@@ -2098,16 +2037,16 @@ const Index = () => {
               <div className="col-span-12 border-foreground px-4 py-6 md:col-span-2 md:border-r md:py-10">
                 <div className="meta text-muted-foreground">Essay</div>
                 <div className="display-num mt-2 text-4xl md:text-6xl">02</div>
-                <div className="meta mt-2 text-muted-foreground">
-                  {isFiction(analysis) ? "Reader's Notes" : "Critical Essay"}
-                </div>
-                <div className="mt-1 font-serif text-xs italic text-muted-foreground">An essay</div>
+                <div className="meta mt-2 text-muted-foreground">The reading</div>
+                <div className="mt-1 font-serif text-xs italic text-muted-foreground">Written by AI</div>
               </div>
               <div className="col-span-12 px-4 py-6 md:col-span-10 md:px-10 md:py-10">
                 <div className="prose prose-sm max-w-3xl font-serif text-foreground prose-headings:font-sans prose-headings:font-bold prose-headings:tracking-tight prose-headings:text-foreground prose-strong:text-foreground prose-a:text-primary prose-a:no-underline hover:prose-a:underline md:prose-base">
-                  <Suspense fallback={<MarkdownFallback />}>
-                    <ReactMarkdown>{analysis.explanation}</ReactMarkdown>
-                  </Suspense>
+                  <EssayGate held={holdBack} bookKey={cacheKey}>
+                    <Suspense fallback={<MarkdownFallback />}>
+                      <ReactMarkdown>{analysis.explanation}</ReactMarkdown>
+                    </Suspense>
+                  </EssayGate>
                 </div>
               </div>
             </section>

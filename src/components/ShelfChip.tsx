@@ -74,6 +74,8 @@ function findShelfRow(
 interface Props {
   analysis: NovelAnalysis;
   cacheKey: string | null;
+  /** told the saved status whenever it changes; null when the book isn't on the shelf */
+  onStatus?: (status: ReadingStatus | null) => void;
 }
 
 /**
@@ -84,11 +86,13 @@ interface Props {
  *   saved, picking another option changes the status directly (no cycling).
  *   Then come the 0–10 rating (Read only), the shelf link and remove.
  */
-export const ShelfChip = ({ analysis, cacheKey }: Props) => {
+export const ShelfChip = ({ analysis, cacheKey, onStatus }: Props) => {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [row, setRow] = useState<ShelfRow | null>(null);
+  const savedStatus = row?.status ?? null;
+  useEffect(() => onStatus?.(savedStatus), [savedStatus, onStatus]);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<ReadingStatus | null>(null);
   // Polite live-region text. Status changes are announced here because the

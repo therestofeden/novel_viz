@@ -88,11 +88,11 @@ Deno.test("classifyGeminiFailure - other 4xx (e.g. 400 malformed request) -> cli
 Deno.test("describeGeminiFailure - returns honest copy for the previously-mislabeled reasons", () => {
   assertEquals(
     describeGeminiFailure("quota_exhausted"),
-    "The AI service's API quota has run out. We've been notified — please try again later, or add your own Gemini API key in settings.",
+    "NovelViz has reached its limit for new maps for now. We've been notified. Books already mapped still open, so please try again later.",
   );
   assertEquals(
     describeGeminiFailure("auth_error"),
-    "The AI service needs reconfiguration on our end — we've been notified. In the meantime, you can add your own Gemini API key in settings to keep going.",
+    "NovelViz can't reach its AI right now. We've been notified. Books already mapped still open, so please try again later.",
   );
 });
 

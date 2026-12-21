@@ -239,8 +239,12 @@ const analysisTool = {
               },
               description: { type: "string" },
               strength: { type: "number" },
+              revealedAt: {
+                type: "number",
+                description: "0-100: the position from which this type and description no longer spoil anything.",
+              },
             },
-            required: ["fromId", "toId", "type", "description", "strength"],
+            required: ["fromId", "toId", "type", "description", "strength", "revealedAt"],
             // additionalProperties: false — omitted: Gemini OpenAI-compat endpoint rejects this field with 400
           },
         },
@@ -368,6 +372,7 @@ IMPORTANT — choose the right tool:
 FICTION RULES (render_novel_analysis):
 - For books with multiple narrative threads, create one lane per major thread/POV.
 - For single-narrative books, return ONE lane covering the whole story.
+- Lane names and descriptions are shown to people still reading. Name the thread by who or where it follows ("Aragorn", "The Bennet household"), never by its outcome ("Aragorn's path to kingship").
 - Limit characters to the 8–14 most important.
 - Limit events to 8–14 key plot points spread evenly across the 0–100 timeline. Avoid clustering: if two events would land within 4 units of each other on the same lane, merge or drop the lesser one.
 - Every event's laneId MUST match a lane id you defined. Every character's laneId MUST match a lane id, or be empty string for cross-lane characters.
@@ -377,7 +382,10 @@ FICTION RULES (render_novel_analysis):
 - For each character, set 'introducedAt' to the position where they first meaningfully appear.
 - Provide 'chapterRef' when reasonably known. Use empty string if uncertain — do NOT invent.
 - Provide per-item 'confidence' honestly.
+- Return 10–20 relationships. EVERY character must appear in at least one of them. Do not stop at the central pair: include the family ties, marriages, friendships, rivalries and loyalties a reader needs to follow who is who (parents and children, siblings, employer and servant).
 - For relationships, set 'strength' 1–5.
+- For each relationship, set 'revealedAt' to the position from which its type and description no longer give anything away. A tie that is plain from the first scene is revealed when the later of the two characters is introduced; a hidden parentage, a betrayal or a marriage at the end is revealed when the reader learns of it.
+- Character descriptions say who the person is when the reader first meets them: position, temperament, what they want. Never mention how they end up, a death, a betrayal or a twist; those belong in events.
 - The explanation field should be insightful literary commentary in markdown (300–600 words).
 
 DNA AXES — score each 0–100. Be specific, calibrated against the canon of literary fiction. Do NOT bunch scores around 50.
@@ -478,7 +486,11 @@ type Character = {
   id: string; name: string; role: string; laneId: string;
   description: string; introducedAt: number; confidence: string;
 };
-type Relationship = { fromId: string; toId: string; type: string; description: string; strength: number };
+type Relationship = {
+  fromId: string; toId: string; type: string; description: string; strength: number;
+  /** when the reader may be told; absent on maps made before 2026-12-21 */
+  revealedAt?: number;
+};
 type Event = {
   id: string; laneId: string; position: number; title: string;
   description: string; characterIds: string[]; chapterRef: string; confidence: string;
@@ -569,6 +581,11 @@ function repairAnalysis(raw: any): Analysis {
       type: r.type ?? "acquaintance",
       description: r.description ?? "",
       strength: clamp(Number(r.strength), 1, 5),
+      // Left out when missing or malformed: the app then falls back to the
+      // last event the two characters share, which errs on the hidden side.
+      ...(typeof r.revealedAt === "number" && Number.isFinite(r.revealedAt)
+        ? { revealedAt: clamp(r.revealedAt, 0, 100) }
+        : {}),
     }));
 
   let events: Event[] = (Array.isArray(a.events) ? a.events : [])
@@ -1285,7 +1302,7 @@ Deno.serve(async (req) => {
   const isServerKey = !(typeof userGeminiKey === "string" && userGeminiKey.trim());
 
   if (!GEMINI_API_KEY) {
-    return new Response(JSON.stringify({ error: "No Gemini API key available. Add your key via the API Key button." }), {
+    return new Response(JSON.stringify({ error: "NovelViz can't map new books right now. Please try again later." }), {
       status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
@@ -1715,7 +1732,7 @@ Deno.serve(async (req) => {
           } else if (s === 429 || s === 503) {
             errMsg = "The AI service is overloaded right now. Please try again in a minute.";
           } else if (s === 401 || s === 403) {
-            errMsg = "There's an issue with the AI service credentials. Please try again later or add your own Gemini API key.";
+            errMsg = "NovelViz can't map new books right now. We've been notified. Please try again later.";
           } else if (s && s >= 400 && s < 500) {
             // 400/404 etc — API-level rejection, not an AI knowledge gap.
             errMsg = "The AI service rejected this request. Please try again, or try a different search (e.g. add 'by Author Name').";

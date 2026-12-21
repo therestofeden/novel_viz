@@ -22,7 +22,8 @@ import { isHiddenPick, useDiscoveryBlocked } from "@/lib/discovery";
 import { mapBookInBackground } from "@/lib/map-book";
 import { BookPoster, DnaNeighbourhood } from "@/components/DnaNeighbourhood";
 import { GlyphPlate } from "@/components/GlyphPlate";
-import { GLYPH_BOX, OPEN_DNA_EVENT, R_MAX, bookInk, glyphSource, spokePath } from "@/lib/dna-glyph";
+import { ENDING_AXIS } from "@/lib/spoilers";
+import { GLYPH_BOX, OPEN_DNA_EVENT, R_MAX, bookInk, glyphSource, inkVars, spokePath } from "@/lib/dna-glyph";
 import { ease } from "@/lib/motion";
 import { track } from "@/lib/track";
 import { pinnedFunction } from "@/lib/functions-url";
@@ -34,6 +35,8 @@ const KINDRED_DNA_SELECT: string = "dna:analysis->dna";
 interface BookDNAProps {
   analysis: NovelAnalysis;
   cacheKey?: string | null;
+  /** spoilers are held back: don't show the evidence for how the book ends */
+  hideEnding?: boolean;
 }
 
 // 2026-09-18 (daily backend audit): recommend-by-dna calls Gemini
@@ -59,7 +62,7 @@ const RECOMMEND_TIMEOUT_MS = 100_000;
  * Evidence sits in a sticky card on desktop and inline under the pinned row
  * on a phone.
  */
-export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
+export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps) {
   const { user } = useAuth();
   const dna = analysis.dna;
   const rec = analysis.recommendation;
@@ -343,7 +346,10 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
 
   const focusAxis = activeAxis ?? rec?.shared_axes?.[0] ?? AXIS_IDS[0];
   const focusAxisMeta = AXIS_META[focusAxis] ?? DNA_AXIS_META[focusAxis as DnaAxisId];
-  const focusAxisData = axesById.get(focusAxis);
+  const evidenceFor = (id: string): string | undefined => {
+    const text = axesById.get(id as DnaAxisId)?.evidence;
+    return text && hideEnding && id === ENDING_AXIS ? "This one is about how the book ends. Show everything to read it." : text;
+  };
   const focusIdx = AXIS_IDS.indexOf(focusAxis);
 
   const effectiveScore = (id: DnaAxisId): number => {
@@ -471,7 +477,7 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
     const isActive = activeAxis === id;
     const idx = AXIS_IDS.indexOf(id);
     const moved = Object.prototype.hasOwnProperty.call(perturbations, id);
-    const evidenceText = axesById.get(id)?.evidence;
+    const evidenceText = evidenceFor(id);
     const at = (v: number) => `calc(0.75rem + ((100% - 1.5rem) * ${v / 100}))`;
 
     return (
@@ -492,10 +498,10 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
             </span>
             <span className="truncate text-[15px] font-semibold md:text-base">{meta.name}</span>
             {isPinned && (
-              <Pin className="h-3 w-3 shrink-0 self-center" style={{ color: ink.inkText }} aria-label="Pinned" />
+              <Pin className="h-3 w-3 shrink-0 self-center" style={{ color: "var(--nv-ink)" }} aria-label="Pinned" />
             )}
           </span>
-          <span className="shrink-0 font-serif text-2xl leading-none tabular-nums" style={{ color: ink.inkText }}>
+          <span className="shrink-0 font-serif text-2xl leading-none tabular-nums" style={{ color: "var(--nv-ink)" }}>
             {Math.round(score)}
           </span>
         </div>
@@ -504,7 +510,7 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
           <div className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 bg-foreground/15" />
           <div
             className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2"
-            style={{ width: at(score), backgroundColor: ink.inkText }}
+            style={{ width: at(score), backgroundColor: "var(--nv-ink)" }}
           />
           {moved && (
             <div
@@ -571,7 +577,7 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
           >
             <span
               className={cn("block h-3.5 w-3.5 rounded-full transition-transform", isActive && "scale-125")}
-              style={{ backgroundColor: ink.inkText, boxShadow: "0 0 0 3px hsl(var(--background))" }}
+              style={{ backgroundColor: "var(--nv-ink)", boxShadow: "0 0 0 3px hsl(var(--background))" }}
             />
           </div>
         </div>
@@ -585,7 +591,7 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
         {isPinned && evidenceText && (
           <p
             className="mb-1 mt-3 border-l-2 pl-3 font-serif text-[15px] leading-relaxed text-foreground/80 md:hidden"
-            style={{ borderColor: ink.inkText }}
+            style={{ borderColor: "var(--nv-ink)" }}
           >
             {evidenceText}
           </p>
@@ -689,7 +695,7 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
         : "Our pick first, then the nearest books by DNA";
 
   return (
-    <div>
+    <div className="nv-ink" style={inkVars(ink)}>
       <div className="border-b border-foreground/20">
         <button
           type="button"
@@ -738,7 +744,7 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
                     </span>
                   )}
                   {user && cacheKey && saveState === "saved" && (
-                    <span className="inline-flex items-center gap-1" style={{ color: ink.inkText }}>
+                    <span className="inline-flex items-center gap-1" style={{ color: "var(--nv-ink)" }}>
                       <Check className="h-3 w-3" /> Saved
                     </span>
                   )}
@@ -764,7 +770,7 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
                 <span className="flex items-center gap-1.5">
                   {pinnedAxis ? (
                     <>
-                      <Pin className="h-3 w-3" style={{ color: ink.inkText }} /> Pinned
+                      <Pin className="h-3 w-3" style={{ color: "var(--nv-ink)" }} /> Pinned
                     </>
                   ) : (
                     "Why this score"
@@ -791,7 +797,7 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
               >
                 <div
                   className="mt-4 font-serif text-[3.5rem] leading-[0.9] tabular-nums"
-                  style={{ color: ink.inkText }}
+                  style={{ color: "var(--nv-ink)" }}
                 >
                   {Math.round(effectiveScore(focusAxis))}
                 </div>
@@ -805,12 +811,12 @@ export function BookDNA({ analysis, cacheKey }: BookDNAProps) {
                   {focusAxisMeta.low} ↔ {focusAxisMeta.high}
                 </div>
                 <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{focusAxisMeta.description}</p>
-                {focusAxisData?.evidence && (
+                {evidenceFor(focusAxis) && (
                   <p
                     className="mt-4 border-l-2 pl-3 font-serif text-base leading-relaxed text-foreground/80"
-                    style={{ borderColor: ink.inkText }}
+                    style={{ borderColor: "var(--nv-ink)" }}
                   >
-                    {focusAxisData.evidence}
+                    {evidenceFor(focusAxis)}
                   </p>
                 )}
               </motion.div>

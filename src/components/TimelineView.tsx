@@ -2,14 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Character, FictionAnalysis, PlotEvent, laneColor } from "@/lib/novel-types";
 import { cn } from "@/lib/utils";
 import {
-  Sparkles,
   ChevronLeft,
   ChevronRight,
   X,
-  BookMarked,
-  ShieldAlert,
-  GitBranch,
-  Users,
 } from "lucide-react";
 
 interface Props {
@@ -29,11 +24,17 @@ const RIGHT_PAD = 24;
 const TOP_PAD = 64;             // ruler + headroom
 const BOTTOM_PAD = 56;
 const LANE_HEIGHT = 110;        // generous so stacks fit
-const EVENT_R = 6;
-const STACK_STEP = 18;          // vertical offset per stacked event
-const MIN_X_GAP = 26;           // px below which two events collide
-const VIEW_W_DESKTOP = 1180;
-const VIEW_W_MOBILE = 1600;     // wider canvas on mobile -> horizontal scroll
+const EVENT_R = 11;             // room for the event's number
+const STACK_STEP = 26;          // vertical offset per stacked event
+const MIN_X_GAP = 28;           // px below which two events collide
+const VIEW_W = 1180;
+
+/** Some maps store a bare number, which read as "5% · 1". */
+function chapterText(ref: string | undefined): string | null {
+  const t = ref?.trim();
+  if (!t) return null;
+  return /^\d+([\u2013-]\d+)?$/.test(t) ? `Chapter ${t}` : t;
+}
 
 export const TimelineView = ({
   analysis,
@@ -46,9 +47,7 @@ export const TimelineView = ({
   const [hovered, setHovered] = useState<string | null>(null);
   const [activeLane, setActiveLane] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
 
   useEffect(() => {
     setMounted(false);
@@ -56,14 +55,6 @@ export const TimelineView = ({
     return () => clearTimeout(t);
   }, [analysis]);
 
-  useEffect(() => {
-    const check = () => setIsMobile(window.innerWidth < 768);
-    check();
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
-  }, []);
-
-  const VIEW_W = isMobile ? VIEW_W_MOBILE : VIEW_W_DESKTOP;
   const PLOT_W = VIEW_W - LEFT_GUTTER - RIGHT_PAD;
 
   const laneIndex = useMemo(() => {
@@ -148,7 +139,7 @@ export const TimelineView = ({
     });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sortedEvents, analysis.lanes, isMobile]);
+  }, [sortedEvents, analysis.lanes]);
 
   const selectedEvent = useMemo(
     () => sortedEvents.find((e) => e.id === selectedEventId) || null,
@@ -169,20 +160,15 @@ export const TimelineView = ({
   const handleSelect = (e: PlotEvent) => {
     if (isSpoiler(e.position)) return;
     onSelectEvent(selectedEventId === e.id ? null : e);
-    // keep selection in view on mobile
-    if (isMobile && scrollRef.current) {
-      const lay = eventLayout.get(e.id);
-      if (lay) {
-        const ratio = lay.x / VIEW_W;
-        const sw = scrollRef.current.scrollWidth;
-        scrollRef.current.scrollTo({
-          left: Math.max(0, ratio * sw - scrollRef.current.clientWidth / 2),
-          behavior: "smooth",
-        });
-      }
-    }
   };
 
+  /** From the drawing: also bring the event's entry in the list into view. */
+  const selectFromCanvas = (e: PlotEvent) => {
+    handleSelect(e);
+    if (selectedEventId !== e.id && !isSpoiler(e.position)) {
+      listRef.current?.querySelector(`[data-event="${CSS.escape(e.id)}"]`)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }
+  };
   const stepEvent = (dir: 1 | -1) => {
     const navigable = sortedEvents.filter((e) => visibleEventIds.has(e.id));
     if (navigable.length === 0) return;
@@ -196,6 +182,14 @@ export const TimelineView = ({
     handleSelect(navigable[nextIdx]);
   };
 
+  // A storyline's name can be the spoiler ("Lydia and Wickham"), so it stays
+  // unnamed until the reader reaches its first event.
+  const laneReached = (laneId: string) =>
+    progress >= 100 || analysis.events.some((e) => e.laneId === laneId && !isSpoiler(e.position));
+  const reachedLanes = analysis.lanes.filter((l) => laneReached(l.id));
+
+  const aheadCount = analysis.events.filter((e) => isSpoiler(e.position)).length;
+
   const selectedCharName = selectedCharacterId
     ? charById.get(selectedCharacterId)?.name
     : null;
@@ -206,48 +200,39 @@ export const TimelineView = ({
     return (
       <div className="flex flex-col items-center gap-4 px-6 py-20 text-center">
         <p className="font-serif text-base italic text-foreground/70">
-          The AI returned an incomplete analysis for{" "}
-          <span className="not-italic font-semibold">{analysis.title}</span>.
+          We don't have a timeline for{" "}
+          <span className="not-italic font-semibold">{analysis.title}</span> yet.
         </p>
         <p className="text-xs text-muted-foreground max-w-sm">
-          Try searching again with the author's name (e.g. "Pale Fire by Nabokov"), or add your Gemini API key for a deeper attempt.
+          Searching again with the author's name, for example "Pale Fire by Vladimir Nabokov", often gives a fuller map.
         </p>
       </div>
     );
   }
 
   return (
-    <div ref={containerRef} className="relative space-y-4">
+    <div className="relative space-y-5">
       {/* ===== Top bar ===== */}
       <div className="flex flex-wrap items-center justify-between gap-3 ink-border-b pb-3">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <span className="meta inline-flex items-center gap-1.5 text-muted-foreground">
-            <Sparkles className="h-3 w-3 text-primary" />
-            {visibleEventIds.size}/{analysis.events.length} Events
-          </span>
-          <span className="meta inline-flex items-center gap-1.5 text-muted-foreground">
-            <Users className="h-3 w-3 text-accent" />
-            {analysis.characters.length} Characters
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-serif text-sm italic">
-            <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
-            {analysis.lanes.length === 1
-              ? "Single narrative thread"
-              : `${analysis.lanes.length} narrative lanes`}
-          </span>
+        <div className="min-w-0">
+          <h3 className="font-serif text-xl leading-tight md:text-2xl">What happens when</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {visibleEventIds.size} of {analysis.events.length} events
+            {reachedLanes.length > 1 && `, ${reachedLanes.length} storylines`}
+          </p>
         </div>
 
         <div className="flex items-center">
           <button
             onClick={() => stepEvent(-1)}
-            className="ink-border border-r-0 bg-card px-2.5 py-1.5 text-foreground hover:bg-foreground/10"
+            className="ink-border flex h-11 w-11 items-center justify-center border-r-0 bg-card text-foreground hover:bg-foreground/10 md:h-9 md:w-9"
             aria-label="Previous event"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={() => stepEvent(1)}
-            className="ink-border bg-card px-2.5 py-1.5 text-foreground hover:bg-foreground/10"
+            className="ink-border flex h-11 w-11 items-center justify-center bg-card text-foreground hover:bg-foreground/10 md:h-9 md:w-9"
             aria-label="Next event"
           >
             <ChevronRight className="h-3.5 w-3.5" />
@@ -268,8 +253,8 @@ export const TimelineView = ({
         </div>
       )}
 
-      {/* ===== Lane chips ===== */}
-      <div className="flex flex-wrap gap-0">
+      {/* ===== Storyline filter: only when there is more than one ===== */}
+      <div className={cn("flex flex-wrap gap-0", reachedLanes.length < 2 && "hidden")}>
         <button
           onClick={() => setActiveLane(null)}
           className={cn(
@@ -279,12 +264,12 @@ export const TimelineView = ({
               : "bg-card text-foreground hover:bg-foreground/10",
           )}
         >
-          All Lanes
+          All storylines
         </button>
-        {analysis.lanes.map((lane, i) => {
-          const color = laneColor(i);
+        {reachedLanes.map((lane, li) => {
+          const color = laneColor(laneIndex.get(lane.id) ?? 0);
           const active = activeLane === lane.id;
-          const isLast = i === analysis.lanes.length - 1;
+          const isLast = li === reachedLanes.length - 1;
           return (
             <button
               key={lane.id}
@@ -306,28 +291,20 @@ export const TimelineView = ({
         })}
       </div>
 
-      {/* ===== Canvas ===== */}
-      <div className="ink-border bg-card">
+      {/* ===== Canvas: the shape of the plot. Wide screens only; on a phone it
+          was a 1600px strip to scroll sideways, and the list below says more. ===== */}
+      <div className="hidden border border-foreground bg-card md:block">
         {/* Header strip */}
         <div className="flex items-center justify-between ink-border-b bg-background px-4 py-2">
           <span className="meta text-muted-foreground">Opening</span>
           <span className="font-serif text-xs italic">
-            {progress < 100 ? `Reading at ${Math.round(progress)}%` : "Full visualization"}
+            {progress < 100 ? `You're at ${Math.round(progress)}%` : "The whole story"}
           </span>
           <span className="meta text-muted-foreground">Resolution</span>
         </div>
 
-        {/* Mobile hint */}
-        {isMobile && (
-          <div className="meta border-b border-foreground/20 bg-muted px-4 py-1.5 text-center text-muted-foreground">
-            ← Scroll horizontally →
-          </div>
-        )}
-
-        {/* Scrollable plot */}
         <div
-          ref={scrollRef}
-          className="relative overflow-x-auto"
+          className="relative"
           style={{
             backgroundImage:
               "radial-gradient(hsl(var(--foreground) / 0.05) 1px, transparent 1px)",
@@ -336,9 +313,8 @@ export const TimelineView = ({
         >
           <svg
             viewBox={`0 0 ${VIEW_W} ${totalH}`}
-            width={isMobile ? VIEW_W : "100%"}
-            style={{ height: isMobile ? totalH * 0.65 : totalH * 0.78, display: "block" }}
-            preserveAspectRatio="xMinYMin meet"
+            className="block h-auto w-full"
+            aria-hidden="true"
           >
             <defs>
               <pattern
@@ -492,7 +468,7 @@ export const TimelineView = ({
                         fontWeight: 600,
                       }}
                     >
-                      {lane.name.length > 18 ? lane.name.slice(0, 17) + "…" : lane.name}
+                      {!laneReached(lane.id) ? "Later" : lane.name.length > 18 ? lane.name.slice(0, 17) + "…" : lane.name}
                     </text>
                     <text
                       x={20}
@@ -502,9 +478,11 @@ export const TimelineView = ({
                       fontStyle="italic"
                       fill="hsl(var(--muted-foreground))"
                     >
-                      {lane.description.length > 24
-                        ? lane.description.slice(0, 23) + "…"
-                        : lane.description}
+                      {!laneReached(lane.id)
+                        ? "a storyline still to come"
+                        : lane.description.length > 24
+                          ? lane.description.slice(0, 23) + "…"
+                          : lane.description}
                     </text>
                   </g>
                 </g>
@@ -555,16 +533,6 @@ export const TimelineView = ({
                   height={6}
                   fill="hsl(var(--primary))"
                 />
-                <text
-                  x={Math.min(VIEW_W - 100, xFor(progress) + 8)}
-                  y={TOP_PAD - 38}
-                  fontSize="9"
-                  fontFamily="JetBrains Mono, monospace"
-                  fill="hsl(var(--primary))"
-                  style={{ letterSpacing: "0.22em", textTransform: "uppercase" }}
-                >
-                  Spoiler shield · {Math.round(progress)}%
-                </text>
               </g>
             )}
 
@@ -585,7 +553,7 @@ export const TimelineView = ({
                 selectedCharacterId && !e.characterIds.includes(selectedCharacterId);
               const featuresSelectedChar =
                 selectedCharacterId && e.characterIds.includes(selectedCharacterId);
-              const r = isSel ? EVENT_R + 4 : isHover ? EVENT_R + 2 : featuresSelectedChar ? EVENT_R + 1 : EVENT_R;
+              const r = isSel ? EVENT_R + 3 : isHover || featuresSelectedChar ? EVENT_R + 1.5 : EVENT_R;
               const op = spoiled ? 0 : filtered ? 0.2 : dimmed ? 0.22 : 1;
 
               return (
@@ -603,7 +571,7 @@ export const TimelineView = ({
                       // eslint-disable-next-line no-console
                       console.log({ ui: "timeline_event", event: "tap_shown_info", eventId: e.id });
                     }
-                    handleSelect(e);
+                    selectFromCanvas(e);
                   }}
                 >
                   {/* tether from stacked event back to lane center line */}
@@ -647,54 +615,40 @@ export const TimelineView = ({
                     strokeWidth={isSel ? 2 : 2}
                     strokeDasharray={e.confidence === "low" ? "2 2" : undefined}
                   />
-                  {isSel && (
-                    <text
-                      x={cx}
-                      y={cy - r - 8}
-                      textAnchor="middle"
-                      fontSize="9"
-                      fontFamily="JetBrains Mono, monospace"
-                      fill="hsl(var(--foreground))"
-                      style={{ letterSpacing: "0.18em", textTransform: "uppercase" }}
-                    >
-                      {e.chapterRef ? e.chapterRef : `${Math.round(e.position)}%`}
-                    </text>
-                  )}
-                  {/* always-on label for selected event title */}
-                  {isSel && (
-                    <text
-                      x={cx}
-                      y={cy + r + 14}
-                      textAnchor="middle"
-                      fontSize="11"
-                      fontFamily="Fraunces, Georgia, serif"
-                      fontStyle="italic"
-                      fill="hsl(var(--foreground))"
-                    >
-                      {e.title.length > 28 ? e.title.slice(0, 27) + "…" : e.title}
-                    </text>
-                  )}
+                  <text
+                    x={cx}
+                    y={cy}
+                    dy="0.35em"
+                    textAnchor="middle"
+                    fontSize="11.5"
+                    fontWeight="600"
+                    fontFamily="Space Grotesk, sans-serif"
+                    fill={isSel ? "hsl(var(--card))" : "hsl(var(--foreground))"}
+                    style={{ pointerEvents: "none" }}
+                  >
+                    {i + 1}
+                  </text>
                   {/* hover-only mini label */}
                   {isHover && !isSel && (
                     <g>
                       <rect
-                        x={cx - 80}
-                        y={cy - r - 26}
-                        width={160}
-                        height={18}
+                        x={cx - 110}
+                        y={cy - r - 30}
+                        width={220}
+                        height={22}
                         fill="hsl(var(--popover))"
                         stroke="hsl(var(--foreground))"
                         strokeWidth="1"
                       />
                       <text
                         x={cx}
-                        y={cy - r - 13}
+                        y={cy - r - 15}
                         textAnchor="middle"
-                        fontSize="10"
+                        fontSize="12"
                         fontFamily="Space Grotesk, sans-serif"
                         fill="hsl(var(--popover-foreground))"
                       >
-                        {e.title.length > 24 ? e.title.slice(0, 23) + "…" : e.title}
+                        {e.title.length > 34 ? e.title.slice(0, 33) + "…" : e.title}
                       </text>
                     </g>
                   )}
@@ -707,14 +661,11 @@ export const TimelineView = ({
         {/* Density sparkline footer */}
         <div className="ink-border-t bg-background px-4 py-2">
           <div className="mb-1 flex items-center justify-between">
-            <span className="meta text-muted-foreground">Event Density</span>
-            <span className="font-serif text-xs italic text-muted-foreground">
-              where the story crowds
-            </span>
+            <span className="text-[13px] text-muted-foreground">Where the story crowds</span>
           </div>
-          <svg viewBox={`0 0 ${VIEW_W_DESKTOP} 28`} className="block w-full" style={{ height: 28 }}>
+          <svg viewBox={`0 0 ${VIEW_W} 28`} className="block w-full" style={{ height: 28 }}>
             {density.map((v, i) => {
-              const w = VIEW_W_DESKTOP / density.length;
+              const w = VIEW_W / density.length;
               const x = i * w;
               const h = 4 + v * 22;
               const p = (i + 0.5) * 5;
@@ -733,8 +684,8 @@ export const TimelineView = ({
             })}
             {progress < 100 && (
               <line
-                x1={(progress / 100) * VIEW_W_DESKTOP}
-                x2={(progress / 100) * VIEW_W_DESKTOP}
+                x1={(progress / 100) * VIEW_W}
+                x2={(progress / 100) * VIEW_W}
                 y1={0}
                 y2={28}
                 stroke="hsl(var(--primary))"
@@ -751,81 +702,87 @@ export const TimelineView = ({
         </div>
       </div>
 
-      {/* ===== Selected event card ===== */}
-      {selectedEvent && (
-        <div
-          className="relative ink-border bg-card p-5"
-          style={{
-            borderLeftWidth: 6,
-            borderLeftColor: laneColor(laneIndex.get(selectedEvent.laneId) ?? 0),
-          }}
-        >
-          <button
-            onClick={() => onSelectEvent(null)}
-            className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
-          <div className="meta flex flex-wrap items-center gap-2 text-muted-foreground">
-            <span
-              className="h-2 w-2"
-              style={{
-                backgroundColor: laneColor(laneIndex.get(selectedEvent.laneId) ?? 0),
-              }}
-            />
-            <span>{analysis.lanes.find((l) => l.id === selectedEvent.laneId)?.name}</span>
-            <span>·</span>
-            <span>{Math.round(selectedEvent.position)}% through</span>
-            {selectedEvent.chapterRef && (
-              <>
-                <span>·</span>
-                <span className="inline-flex items-center gap-1 normal-case tracking-normal">
-                  <BookMarked className="h-3 w-3" />
-                  <span className="font-serif italic">{selectedEvent.chapterRef}</span>
+      {/* ===== The events, named. Always visible: the dots used to be the whole
+          timeline, and said nothing until you clicked one. ===== */}
+      <ol
+        ref={listRef}
+        aria-label="Events in order"
+        className="grid border-t border-foreground/25 md:grid-cols-2 md:gap-x-10"
+      >
+        {sortedEvents.map((e, i) => {
+          if (!visibleEventIds.has(e.id)) return null;
+          if (activeLane && activeLane !== e.laneId && laneReached(activeLane)) return null;
+          const laneIdx = laneIndex.get(e.laneId) ?? 0;
+          const lane = analysis.lanes[laneIdx];
+          const isSel = selectedEventId === e.id;
+          const people = e.characterIds.map((id) => charById.get(id)).filter((c): c is Character => !!c);
+          return (
+            <li key={e.id} data-event={e.id} className="scroll-my-24 border-b border-foreground/25">
+              <button
+                type="button"
+                onClick={() => handleSelect(e)}
+                onMouseEnter={() => setHovered(e.id)}
+                onMouseLeave={() => setHovered(null)}
+                aria-expanded={isSel}
+                className={cn(
+                  "flex w-full gap-3.5 px-2 py-3.5 text-left transition-colors hover:bg-foreground/[0.04]",
+                  isSel && "bg-foreground/[0.06]",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 flex h-7 w-7 flex-none items-center justify-center rounded-full border-2 text-[13px] font-semibold tabular-nums"
+                  style={{ borderColor: laneColor(laneIdx) }}
+                >
+                  {i + 1}
                 </span>
-              </>
-            )}
-            {selectedEvent.confidence === "low" && (
-              <span className="meta inline-flex items-center gap-1 bg-muted px-1.5 py-0.5">
-                <ShieldAlert className="h-2.5 w-2.5" /> low confidence
-              </span>
-            )}
-          </div>
-          <h3 className="mt-2 font-serif text-2xl font-semibold leading-tight">
-            {selectedEvent.title}
-          </h3>
-          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            {selectedEvent.description}
-          </p>
-          {selectedEvent.characterIds.length > 0 && (
-            <div className="mt-4 flex flex-wrap items-center gap-1.5">
-              <span className="meta mr-1 text-muted-foreground">Featuring</span>
-              {selectedEvent.characterIds.map((id) => {
-                const c = charById.get(id);
-                if (!c) return null;
-                const cIdx = laneIndex.get(c.laneId) ?? 0;
-                const color = laneColor(cIdx);
-                const isSel = selectedCharacterId === id;
-                return (
-                  <button
-                    key={id}
-                    onClick={() => onSelectCharacter(isSel ? null : id)}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 ink-border px-2 py-0.5 text-xs transition-colors",
-                      isSel
-                        ? "bg-foreground text-background"
-                        : "bg-card text-foreground hover:bg-foreground/10",
-                    )}
-                  >
-                    <span className="h-1.5 w-1.5" style={{ backgroundColor: color }} />
-                    <span className="font-serif italic">{c.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                <span className="min-w-0">
+                  <span className="block text-base font-semibold leading-snug">{e.title}</span>
+                  <span className="mt-0.5 block text-[13px] text-muted-foreground">
+                    {[
+                      `${Math.round(e.position)}%`,
+                      chapterText(e.chapterRef),
+                      analysis.lanes.length > 1 ? lane?.name : null,
+                      e.confidence === "low" ? "not certain" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                  {e.description && (
+                    <span className="mt-1.5 block text-[15px] leading-relaxed text-foreground/80">{e.description}</span>
+                  )}
+                </span>
+              </button>
+              {isSel && people.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 bg-foreground/[0.06] pb-4 pl-[3.375rem] pr-2">
+                  {people.map((c) => {
+                    const on = selectedCharacterId === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => onSelectCharacter(on ? null : c.id)}
+                        aria-pressed={on}
+                        className={cn(
+                          "border border-foreground/40 px-2.5 py-1.5 text-sm transition-colors",
+                          on ? "bg-foreground text-background" : "bg-card hover:bg-foreground/10",
+                        )}
+                      >
+                        {c.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {aheadCount > 0 && (
+        <p className="text-[15px] text-muted-foreground">
+          {aheadCount} more {aheadCount === 1 ? "event" : "events"} after this point. Move the marker as you read to see{" "}
+          {aheadCount === 1 ? "it" : "them"}.
+        </p>
       )}
     </div>
   );

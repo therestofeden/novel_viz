@@ -401,3 +401,8 @@
 .nvg-ol { stroke: #0f2b4d; stroke-width: 0.6px; }
 .dark .nvg-ol { stroke: none; }
 .dark .nvg-ol-dark { stroke: hsl(var(--foreground)); stroke-width: 0.7px; }
+
+/* A book's own ink as text, in both themes (inkVars() in src/lib/dna-glyph.ts).
+   The light-theme ink is darkened for paper and measured 2.4-2.7:1 on navy. */
+.nv-ink { --nv-ink: var(--nv-ink-light); }
+.dark .nv-ink { --nv-ink: var(--nv-ink-dark); }

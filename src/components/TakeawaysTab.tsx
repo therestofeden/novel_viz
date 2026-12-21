@@ -373,7 +373,7 @@ export function TakeawaysTab({ analysis, cacheKey }: Props) {
             What did this book mean to you?
           </h2>
           <p className="mt-3 font-serif text-sm leading-relaxed text-foreground/80">
-            This isn't a quiz. Gemini will ask you a few questions specific to{" "}
+            This isn't a quiz. NovelViz will ask you a few questions specific to{" "}
             <em>{analysis.title}</em>, you'll share your thoughts, and together
             you'll craft a personal takeaways document — something you can come
             back to years from now.
@@ -386,7 +386,7 @@ export function TakeawaysTab({ analysis, cacheKey }: Props) {
               <span className="h-px w-4 bg-foreground/30" />Your answers, in your own words
             </li>
             <li className="flex items-center gap-2">
-              <span className="h-px w-4 bg-foreground/30" />AI synthesises it into a personal document
+              <span className="h-px w-4 bg-foreground/30" />AI turns them into one page you can keep
             </li>
           </ul>
         </div>

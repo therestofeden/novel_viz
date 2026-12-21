@@ -206,7 +206,7 @@ Deno.serve(async (req) => {
     const isServerKey = !(typeof body?.gemini_key === "string" && body.gemini_key.trim());
 
     if (!lovableKey) {
-      return new Response(JSON.stringify({ error: "No Gemini API key available. Add your key via the API Key button." }), {
+      return new Response(JSON.stringify({ error: "NovelViz can't make recommendations right now. Please try again later." }), {
         status: 402,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });

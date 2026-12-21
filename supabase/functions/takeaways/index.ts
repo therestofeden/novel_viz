@@ -355,7 +355,7 @@ Deno.serve(async (req) => {
     : Deno.env.get("GEMINI_API_KEY");
 
   if (!GEMINI_API_KEY) {
-    return new Response(JSON.stringify({ error: "No Gemini API key available. Add your key via the API Key button." }), {
+    return new Response(JSON.stringify({ error: "NovelViz can't write takeaways right now. Please try again later." }), {
       status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
@@ -403,7 +403,7 @@ Deno.serve(async (req) => {
     ]);
     if ((ipHit && !ipHit.allowed) || (userHit && !userHit.allowed)) {
       return new Response(
-        JSON.stringify({ error: "Too many requests. Try again in an hour, or add your own Gemini key via the API Key button." }),
+        JSON.stringify({ error: "You've started a lot of these in the last hour. Please try again a little later." }),
         { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": "3600" } },
       );
     }

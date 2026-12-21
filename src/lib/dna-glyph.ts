@@ -150,6 +150,8 @@ export function describeGlyph(axes: GlyphAxis[]): string {
 export const PAPER = "#F4EFE6";
 export const PAPER_CURRENT = "#EEF4F9";
 export const NAVY = "#0F2B4D";
+/** The dark theme's card (--card in .dark), one step lighter than the navy page. */
+export const NAVY_CARD = "#1B3555";
 export const CREAM = "#F7F1E4";
 
 /** Deep, cool inks for bleak books. Order matters: the hash indexes into it. */
@@ -186,6 +188,8 @@ export interface BookInk {
   onInk: string;
   /** the ink darkened until it passes AA as text on both papers */
   inkText: string;
+  /** dark mode: the ink lightened until it passes AA as text on the navy page and its cards */
+  inkTextDark: string;
   /** true when the ink alone is too light to outline petals on paper (needs a navy edge) */
   outline: boolean;
   /** dark mode: true when the ink is too dark to read on the navy page (needs a paper edge) */
@@ -244,6 +248,16 @@ function darken(hex: string, f: number): string {
   );
 }
 
+function lighten(hex: string, f: number): string {
+  return (
+    "#" +
+    rgb(hex)
+      .map((c) => Math.round(c + (255 - c) * f).toString(16).padStart(2, "0"))
+      .join("")
+      .toUpperCase()
+  );
+}
+
 function deriveInk(ink: string, family: "warm" | "cool"): BookInk {
   const onInk = contrast(ink, NAVY) >= contrast(ink, CREAM) ? NAVY : CREAM;
   let inkText = ink;
@@ -251,7 +265,21 @@ function deriveInk(ink: string, family: "warm" | "cool"): BookInk {
     inkText = darken(ink, f);
     if (contrast(inkText, PAPER) >= 4.5 && contrast(inkText, PAPER_CURRENT) >= 4.5) break;
   }
-  return { ink, onInk, inkText, outline: contrast(ink, PAPER) < 3, outlineDark: contrast(ink, NAVY) < 3, family };
+  let inkTextDark = ink;
+  for (let f = 0; f < 0.9; f += 0.04) {
+    inkTextDark = lighten(ink, f);
+    if (contrast(inkTextDark, NAVY) >= 4.5 && contrast(inkTextDark, NAVY_CARD) >= 4.5) break;
+  }
+  return { ink, onInk, inkText, inkTextDark, outline: contrast(ink, PAPER) < 3, outlineDark: contrast(ink, NAVY) < 3, family };
+}
+
+/**
+ * The book's text colour as CSS variables. Put this on a container with the
+ * class `nv-ink`, then use `var(--nv-ink)` inside: it follows the theme
+ * without the component having to know which one is on.
+ */
+export function inkVars(ink: BookInk): Record<`--${string}`, string> {
+  return { "--nv-ink-light": ink.inkText, "--nv-ink-dark": ink.inkTextDark };
 }
 
 /** Core rule, separated from NovelAnalysis so it is easy to test. */
@@ -278,10 +306,18 @@ export function glyphSource(
   } as unknown as NovelAnalysis;
 }
 
-/** The three most defining axes: furthest from the midpoint, strongest first. */
-export function definingAxes(analysis: NovelAnalysis, count = 3): Array<GlyphAxis & { score: number }> {
+/**
+ * The three most defining axes: furthest from the midpoint, strongest first.
+ * `skip` leaves axes out (the ending one, while spoilers are held back) and
+ * the next strongest takes the place.
+ */
+export function definingAxes(
+  analysis: NovelAnalysis,
+  count = 3,
+  skip: readonly string[] = [],
+): Array<GlyphAxis & { score: number }> {
   return glyphAxes(analysis)
-    .filter((a): a is GlyphAxis & { score: number } => a.score !== null)
+    .filter((a): a is GlyphAxis & { score: number } => a.score !== null && !skip.includes(a.id))
     .map((a, i) => ({ a, i, pull: Math.abs(a.score - 50) }))
     .sort((x, y) => y.pull - x.pull || x.i - y.i)
     .slice(0, count)

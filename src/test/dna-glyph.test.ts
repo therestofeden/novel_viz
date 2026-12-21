@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { NovelAnalysis } from "@/lib/novel-types";
 import {
   COOL_INKS,
+  NAVY,
+  NAVY_CARD,
   PAPER,
   PAPER_CURRENT,
   WARM_INKS,
@@ -97,6 +99,9 @@ describe("book ink", () => {
         expect(contrast(derived.ink, derived.onInk)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(derived.inkText, PAPER)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(derived.inkText, PAPER_CURRENT)).toBeGreaterThanOrEqual(4.5);
+        // dark mode: the same ink as text on the navy page and its cards
+        expect(contrast(derived.inkTextDark, NAVY)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(derived.inkTextDark, NAVY_CARD)).toBeGreaterThanOrEqual(4.5);
         expect(derived.outline).toBe(contrast(ink, PAPER) < 3);
       }
     }

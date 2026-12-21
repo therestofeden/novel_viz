@@ -8,8 +8,9 @@ import { GlyphPlate } from "@/components/GlyphPlate";
 import { MustReadBadge } from "@/components/MustReadBadge";
 import { ShareButton } from "@/components/ShareButton";
 import { ShelfChip } from "@/components/ShelfChip";
+import type { ReadingStatus } from "@/components/ReadingStatusControl";
 import { type NovelAnalysis, type NonFictionAnalysis, isNonFiction } from "@/lib/novel-types";
-import { bookInk, glyphAxes, hasEnoughDna, openDnaStrand } from "@/lib/dna-glyph";
+import { bookInk, glyphAxes, hasEnoughDna, inkVars, openDnaStrand } from "@/lib/dna-glyph";
 import { useDiscoveryBlocked } from "@/lib/discovery";
 
 /**
@@ -28,6 +29,7 @@ export function BookHero({
   coverUrl,
   slug,
   extraActions,
+  onStatus,
 }: {
   analysis: NovelAnalysis;
   cacheKey: string | null;
@@ -35,6 +37,8 @@ export function BookHero({
   slug?: string;
   /** appended to the action row (e.g. the home page's "Refined" chip) */
   extraActions?: ReactNode;
+  /** told the reader's status for this book when it is known or changes (a finished book shows its spoilers) */
+  onStatus?: (status: ReadingStatus | null) => void;
 }) {
   const ink = useMemo(() => bookInk(analysis), [analysis]);
   const discoveryBlocked = useDiscoveryBlocked(cacheKey);
@@ -47,7 +51,7 @@ export function BookHero({
   const right = showGlyph ? "md:col-span-1 md:col-start-2" : "md:col-span-2 md:col-start-1";
 
   return (
-    <section id="analysis-anchor" className="scroll-mt-20 border-b border-foreground">
+    <section id="analysis-anchor" className="nv-ink scroll-mt-20 border-b border-foreground" style={inkVars(ink)}>
       {/* 2026-11-18, round 2: the Reading-room orientation (glyph left, the
           book on the right) holds at EVERY width, phones included. The first
           cut only went side by side from lg (1024px) and stacked glyph-over-
@@ -77,7 +81,7 @@ export function BookHero({
             <button
               type="button"
               onClick={openDnaStrand}
-              className="min-h-[44px] px-1 text-center text-xs text-[hsl(var(--primary-dark))] underline-offset-4 hover:underline md:text-sm"
+              className="min-h-[44px] px-1 text-center text-xs text-[hsl(var(--primary-dark))] underline-offset-4 dark:text-primary hover:underline md:text-sm"
             >
               <span className="md:hidden">Tap for all twelve</span>
               <span className="hidden md:inline">Tap to see why, or drag a bar to register your take</span>
@@ -122,7 +126,7 @@ export function BookHero({
         {signature && (
           <p
             className={`col-span-2 row-start-2 font-serif text-xl italic leading-snug md:row-start-3 md:text-2xl ${right}`}
-            style={{ color: ink.inkText }}
+            style={{ color: "var(--nv-ink)" }}
           >
             {signature.replace(/\.$/, "")}.
           </p>
@@ -153,7 +157,7 @@ export function BookHero({
         </div>
 
         <div className={`col-span-2 row-start-4 flex flex-wrap items-center gap-3 md:row-start-5 md:self-start ${right}`}>
-          <ShelfChip analysis={analysis} cacheKey={cacheKey} />
+          <ShelfChip analysis={analysis} cacheKey={cacheKey} onStatus={onStatus} />
           {/* No shop link for books NovelViz never recommends (2026-11-18).
               2026-12-20 (Stefano: "one should see it"): the filled primary
               style at full size, right after the reading status, instead of a
