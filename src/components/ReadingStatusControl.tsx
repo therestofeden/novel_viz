@@ -71,9 +71,11 @@ interface Props {
   /** Shows a spinner on this option while it is being written. */
   pending?: ReadingStatus | null;
   className?: string;
+  /** in a narrow card: words only on a phone, so all three fit */
+  compact?: boolean;
 }
 
-export function ReadingStatusControl({ value, onChange, title, disabled, pending, className }: Props) {
+export function ReadingStatusControl({ value, onChange, title, disabled, pending, className, compact }: Props) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   // Roving tabindex: the checked option is the single tab stop (the first if none).
   const tabStop = value ? STATUS_ORDER.indexOf(value) : 0;
@@ -94,7 +96,7 @@ export function ReadingStatusControl({ value, onChange, title, disabled, pending
       role="radiogroup"
       aria-label={`Reading status for ${title}`}
       aria-disabled={disabled || undefined}
-      className={cn("grid w-full grid-cols-3 border border-foreground sm:inline-grid sm:w-auto", className)}
+      className={cn("grid w-full grid-cols-[1.45fr_1fr_0.85fr] border border-foreground sm:inline-grid sm:w-auto", className)}
     >
       {STATUS_ORDER.map((s, i) => {
         const Icon = ICON[s];
@@ -112,6 +114,7 @@ export function ReadingStatusControl({ value, onChange, title, disabled, pending
             onKeyDown={(e) => onKeyDown(e, i)}
             className={cn(
               "inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-[13px] font-medium transition-colors md:h-9",
+              compact && "max-sm:px-1.5 max-sm:[&>svg:not(.animate-spin)]:hidden",
               "disabled:cursor-not-allowed disabled:opacity-60",
               "focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background",
               i > 0 && "border-l border-foreground",

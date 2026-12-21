@@ -61,8 +61,23 @@ export function saveView(bookKey: string | null, view: SpoilerView, finished: bo
 /** Same tolerance the timeline and the network use for "has the reader got here". */
 export const isAhead = (position: number, progress: number) => position > progress + 0.1;
 
-/** A relationship whose nature the reader hasn't reached: the line shows, the story doesn't. */
-export type MaskedRelationship = Relationship & { masked?: true };
+/** A relationship whose story the reader hasn't reached: the line shows, the description doesn't. */
+export type MaskedRelationship = Relationship & {
+  masked?: true;
+  /** masked, but its kind (family, work...) is safe to name once both people have been met */
+  kindShown?: true;
+  /** masked: the first scene the two share that the reader has already read */
+  seenIn?: string;
+};
+
+/**
+ * Kinds that say nothing about what happens. Romance and enmity are often
+ * where the book is going (Elizabeth and Wickham), so those stay unnamed.
+ */
+const OPEN_KINDS = new Set(["family", "friend", "mentor", "professional", "acquaintance"]);
+/** ...unless the tie itself is the secret ("secretly his father"). */
+const SECRET_TIE =
+  /\b(secret(?:ly)?|unknown to|unaware|unbeknownst|reveal(?:s|ed)?|turns out|discover(?:s|ed)?|true (?:identity|parentage|father|mother|son|daughter)|biological|illegitimate|long-lost|disguis(?:e|ed)|conceal(?:s|ed)?|impost[eo]r|pretend(?:s|ing)?|posing as)\b/i;
 
 /**
  * When it is safe to say what a relationship is. Descriptions sum up the whole
@@ -86,9 +101,19 @@ export function maskRelationships(
   progress: number,
 ): MaskedRelationship[] {
   if (progress >= 100) return relationships;
-  return relationships.map((r) =>
-    isAhead(relationshipKnownAt(r, events), progress) ? { ...r, description: "", masked: true as const } : r,
-  );
+  return relationships.map((r) => {
+    if (!isAhead(relationshipKnownAt(r, events), progress)) return r;
+    const first = events
+      .filter((e) => !isAhead(e.position, progress) && e.characterIds.includes(r.fromId) && e.characterIds.includes(r.toId))
+      .sort((a, b) => a.position - b.position)[0];
+    return {
+      ...r,
+      description: "",
+      masked: true as const,
+      ...(OPEN_KINDS.has(r.type) && !SECRET_TIE.test(r.description ?? "") ? { kindShown: true as const } : {}),
+      ...(first ? { seenIn: first.title } : {}),
+    };
+  });
 }
 
 // ─── Shared scenes ───────────────────────────────────────────────────────────
@@ -159,6 +184,37 @@ const FATE_WORDS =
  */
 export function mayGiveAway(text: string | null | undefined): boolean {
   return !!text && FATE_WORDS.test(text);
+}
+
+/** "Mr. Darcy", "D.H. Lawrence", "St. Petersburg": a full stop that doesn't end a sentence. */
+const NOT_AN_END = /(?:^|[\s("“‘])(?:Mrs?|Ms|Dr|St|Sr|Jr|Prof|Rev|Capt|Col|Gen|Lt|Sgt|Mme|Mlle|Fr|No|Vol|vs|c|ca|(?:[A-Z]\.)*[A-Z])\.$/;
+/** Wording that announces where the story goes. */
+const TELLS =
+  /\b(eventual(?:ly)?|ultimate(?:ly)?|in the end|at last|finally|culminat\w+|end(?:s|ing) (?:in|with)|turns out|only to|followed by|result(?:s|ing) in|triggers?|doom(?:ed)?|downfall|ruin|redemption|true love|(?:his|her|their|own) (?:own )?(?:tragic )?(?:death|suicide|execution|assassination|murder|demise|destruction)|double suicide|(?:early|sudden|tragic)\W+(?:\w+\W+)?death|driven to)\b/i;
+
+/**
+ * Summaries run to the end of the book, but their first sentence is nearly
+ * always the set-up. This returns the part that is safe to show while spoilers
+ * are held back: the first sentence, cut short at the clause before it starts
+ * telling. Equal to the whole summary when that is one harmless sentence; null
+ * when nothing useful is left.
+ */
+export function summaryOpening(summary: string | null | undefined): string | null {
+  const text = summary?.trim() ?? "";
+  if (!text) return null;
+  let first = text;
+  for (const m of text.matchAll(/[.!?]["”’')\]]*(?=\s+["“‘(*]?[\p{Lu}\d])/gu)) {
+    const upTo = text.slice(0, m.index! + m[0].length);
+    if (NOT_AN_END.test(upTo)) continue;
+    first = upTo;
+    break;
+  }
+  const tells = TELLS.exec(first);
+  if (!tells) return first;
+  const before = first.slice(0, tells.index);
+  const cut = Math.max(before.lastIndexOf(", "), before.lastIndexOf("; "), before.lastIndexOf("—"), before.lastIndexOf(" – "));
+  const head = before.slice(0, Math.max(0, cut)).trim();
+  return head.length >= 50 ? `${head}…` : null;
 }
 
 /** The one DNA axis whose evidence is, by definition, about the ending. */

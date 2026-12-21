@@ -8,6 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { track } from "@/lib/track";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
+import { readPendingSave } from "@/lib/pending-save";
 
 type Mode = "signin" | "signup";
 
@@ -46,6 +47,8 @@ const Auth = () => {
   // returning one goes to their shelf.
   const next = /^\/(?![\/\\])/.test(rawNext) ? rawNext : mode === "signup" ? "/" : "/shelf";
   const [formError, setFormError] = useState<string | null>(null);
+  // They came here from "Save to shelf": say the book is being kept for them.
+  const [keeping] = useState(() => (rawNext ? readPendingSave()?.title ?? null : null));
 
   useEffect(() => {
     if (!loading && session) {
@@ -160,7 +163,11 @@ const Auth = () => {
           </h1>
 
           <p className="mt-6 max-w-xl font-serif text-base leading-relaxed text-muted-foreground md:text-lg">
-            {mode === "signup"
+            {keeping
+              ? mode === "signup"
+                ? `Create a free account and ${keeping} goes straight onto your shelf. It takes a minute.`
+                : `Sign in and ${keeping} goes straight onto your shelf.`
+              : mode === "signup"
               ? "Save the books you've read, see the shape of your reading, and get recommendations that fit it. Free, and it takes a minute."
               : "Sign in to get back to your shelf, your notes and your recommendations."}
           </p>

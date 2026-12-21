@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { BuyButton } from "@/components/BuyButton";
 import { ClassicBadge } from "@/components/ClassicBadge";
@@ -12,6 +12,7 @@ import type { ReadingStatus } from "@/components/ReadingStatusControl";
 import { type NovelAnalysis, type NonFictionAnalysis, isNonFiction } from "@/lib/novel-types";
 import { bookInk, glyphAxes, hasEnoughDna, inkVars, openDnaStrand } from "@/lib/dna-glyph";
 import { useDiscoveryBlocked } from "@/lib/discovery";
+import { summaryOpening } from "@/lib/spoilers";
 
 /**
  * BookHero: the top of every book view, shared by the /book/:slug route
@@ -30,6 +31,7 @@ export function BookHero({
   slug,
   extraActions,
   onStatus,
+  holdBack = false,
 }: {
   analysis: NovelAnalysis;
   cacheKey: string | null;
@@ -39,6 +41,8 @@ export function BookHero({
   extraActions?: ReactNode;
   /** told the reader's status for this book when it is known or changes (a finished book shows its spoilers) */
   onStatus?: (status: ReadingStatus | null) => void;
+  /** spoilers are hidden: the summary shows its opening and waits behind a tap */
+  holdBack?: boolean;
 }) {
   const ink = useMemo(() => bookInk(analysis), [analysis]);
   const discoveryBlocked = useDiscoveryBlocked(cacheKey);
@@ -137,7 +141,7 @@ export function BookHero({
             <p className="font-serif text-lg leading-snug text-foreground/85">&ldquo;{thesis}&rdquo;</p>
           )}
           {analysis.summary && (
-            <p className="max-w-[62ch] text-base leading-relaxed text-foreground/80">{analysis.summary}</p>
+            <HeroSummary text={analysis.summary} held={holdBack} bookKey={cacheKey ?? analysis.title} />
           )}
           {analysis.confidence === "low" && (
             <p
@@ -182,6 +186,27 @@ export function BookHero({
         </div>
       </div>
     </section>
+  );
+}
+
+/** The summary covers the whole book, so it follows the spoiler setting like everything else on the page. */
+function HeroSummary({ text, held, bookKey }: { text: string; held: boolean; bookKey: string }) {
+  const [opened, setOpened] = useState(false);
+  useEffect(() => setOpened(false), [bookKey]);
+  const opening = useMemo(() => summaryOpening(text), [text]);
+  const body = "max-w-[62ch] text-base leading-relaxed text-foreground/80";
+  if (!held || opened || opening === text.trim()) return <p className={body}>{text}</p>;
+  return (
+    <div className="flex flex-col items-start">
+      {opening && <p className={body}>{opening}</p>}
+      <button
+        type="button"
+        onClick={() => setOpened(true)}
+        className="min-h-[44px] text-left text-[15px] text-foreground underline underline-offset-4 hover:text-foreground/70"
+      >
+        Read the full summary (it tells the whole story)
+      </button>
+    </div>
   );
 }
 

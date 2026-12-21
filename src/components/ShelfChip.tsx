@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { track } from "@/lib/track";
 import { emitShelfChanged, onShelfChanged } from "@/lib/shelf-events";
+import { rememberSave } from "@/lib/pending-save";
 import { useAuth } from "@/hooks/useAuth";
 import { RatingControl } from "@/components/RatingControl";
 import { NovelAnalysis } from "@/lib/novel-types";
@@ -29,7 +30,7 @@ type ShelfRow = {
   note: string | null;
 };
 
-type ShelfBookLookupRow = ShelfRow & { cache_key: string; title: string; author: string };
+export type ShelfBookLookupRow = ShelfRow & { cache_key: string; title: string; author: string };
 
 const authorSurname = (name: string): string => {
   const parts = normalizeForSearch(name).split(" ");
@@ -46,7 +47,7 @@ const authorSurname = (name: string): string => {
  * to an exact cache_key match first, since it's the most precise signal
  * when available.
  */
-function findShelfRow(
+export function findShelfRow(
   rows: ShelfBookLookupRow[],
   title: string,
   author: string | null | undefined,
@@ -168,6 +169,8 @@ export const ShelfChip = ({ analysis, cacheKey, onStatus }: Props) => {
   const addToShelf = async (status: ReadingStatus) => {
     if (authLoading) return;
     if (!user) {
+      // Finished by PendingSave once they are signed in.
+      if (cacheKey) rememberSave({ cacheKey, title: analysis.title, author: analysis.author || "", status });
       navigate(`/auth?next=${encodeURIComponent(location.pathname + location.search)}`);
       return;
     }

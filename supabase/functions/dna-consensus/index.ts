@@ -14,20 +14,21 @@
 //      counts as PRIOR_WEIGHT "virtual votes", so a couple of early readers
 //      can't swing a book's DNA — it takes real volume.
 //   4. Resolves a recommendation for the resulting consensus point, reusing
-//      dna_recommendation_cache (shared with recommend-by-dna) or calling
-//      Gemini once if this exact quantized point has never been seen.
+//      dna_recommendation_cache (shared with recommend-by-dna).
+//      2026-12-21 (Stefano: AI only on a tap): this used to call Gemini when
+//      the point was new, after every saved change. It no longer calls it at
+//      all; new picks come from recommend-by-dna, when a reader asks.
 //   5. Upserts book_dna_consensus so every future visitor reads this for
 //      free — no aggregation or Gemini call on the read path.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { geminiFetchWithFallback, MODEL } from "../_shared/gemini.ts";
 import { buildCorsHeaders } from "../_shared/cors.ts";
 import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
-import { DISCOVERY_GUARDRAIL_PROMPT, guardRecommendation } from "../_shared/guardrails.ts";
+import { guardRecommendation } from "../_shared/guardrails.ts";
 
-// Body is just {cacheKey, gemini_key} — generous but tight.
+// Body is just {cacheKey} (older clients also send gemini_key) — generous but tight.
 const MAX_BODY_BYTES = 8_000;
 
 // ---------- DB call timeout ----------
@@ -103,26 +104,6 @@ async function hashIp(ip: string): Promise<string> {
   return sha256Hex(salt + ip);
 }
 
-const recommendationTool = {
-  type: "function",
-  function: {
-    name: "render_dna_recommendation",
-    description: "Return a single book recommendation whose DNA best matches the provided profile.",
-    parameters: {
-      type: "object",
-      properties: {
-        title: { type: "string" },
-        author: { type: "string" },
-        similarity: { type: "number", description: "0-100 estimated DNA similarity. Most good matches land 70-88." },
-        why: { type: "string", description: "1-2 sentences explaining why a fan of this DNA would love the recommendation." },
-        shared_axes: { type: "array", items: { type: "string" }, description: "3-5 axis IDs where both books score within ~15 of each other." },
-        divergent_axes: { type: "array", items: { type: "string" }, description: "1-3 axis IDs where the recommendation differs most — what makes it a fresh read." },
-      },
-      required: ["title", "author", "similarity", "why", "shared_axes", "divergent_axes"],
-    },
-  },
-};
-
 // ---------- Signature (must match recommend-by-dna's quantization exactly) ----------
 function buildAxesSignature(axes: Array<{ id: string; score: number }>): string {
   return axes
@@ -153,7 +134,7 @@ Deno.serve(async (req) => {
 
     if (body?.is_warmup) return new Response("ok", { status: 200, headers: corsHeaders });
 
-    const { cacheKey, gemini_key: userKey } = body ?? {};
+    const { cacheKey } = body ?? {};
     if (!cacheKey || typeof cacheKey !== "string") {
       return new Response(JSON.stringify({ error: "cacheKey is required" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -186,17 +167,14 @@ Deno.serve(async (req) => {
 
     const ip = getClientIp(req);
     const ipHash = await hashIp(ip);
-    const usingServerKey = !(typeof userKey === "string" && userKey.trim());
-    if (usingServerKey) {
-      // Atomic check-and-record (rate_limit_hit) — see _shared/rate-limit.ts.
-      const rlHit = await raceRateLimitHit(admin.rpc("rate_limit_hit", {
-        p_ip_hash: ipHash, p_route: ROUTE, p_is_prefetch: false, p_hour_limit: RATE_LIMIT,
-      }));
-      if (rlHit && !rlHit.allowed) {
-        return new Response(JSON.stringify({ error: "Rate limit exceeded." }), {
-          status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
+    // Atomic check-and-record (rate_limit_hit) — see _shared/rate-limit.ts.
+    const rlHit = await raceRateLimitHit(admin.rpc("rate_limit_hit", {
+      p_ip_hash: ipHash, p_route: ROUTE, p_is_prefetch: false, p_hour_limit: RATE_LIMIT,
+    }));
+    if (rlHit && !rlHit.allowed) {
+      return new Response(JSON.stringify({ error: "Rate limit exceeded." }), {
+        status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     // Register this request as the in-flight owner for this cache key —
@@ -287,6 +265,7 @@ Deno.serve(async (req) => {
     );
 
     let recommendation: unknown = null;
+    let recommendationSignature: string | null = signature;
 
     if (existingConsensus?.recommendation && existingConsensus.recommendation_signature === signature) {
       // Consensus hasn't moved into a new quantized bucket since last time — reuse.
@@ -310,58 +289,11 @@ Deno.serve(async (req) => {
           .eq("id", cachedRec.id)
           .then(() => {}, (e: any) => console.error("dna_recommendation_cache hit-bump error:", e));
       } else {
-        const GEMINI_API_KEY = (typeof userKey === "string" && userKey.trim())
-          ? userKey.trim()
-          : Deno.env.get("GEMINI_API_KEY");
-        // Whether GEMINI_API_KEY above is the shared server key or a BYOK
-        // key — threaded through so the shared circuit breaker/daily budget
-        // guard never block or get tripped by a reader's own personal key.
-        const isServerKey = !(typeof userKey === "string" && userKey.trim());
-
-        if (GEMINI_API_KEY) {
-          const axesStr = consensusAxesForSignature.map((a) => `  ${a.id}: ${Math.round(a.score)}/100`).join("\n");
-          const type = bookType === "nonfiction" ? "non-fiction" : "fiction";
-          const systemPrompt = `You are a literary scholar and expert book recommender covering both fiction and non-fiction. Given a book's 12-axis DNA profile, recommend ONE different book (different author if possible) from the literary canon whose DNA best matches. The recommendation must be a real, verifiable book. ${DISCOVERY_GUARDRAIL_PROMPT}`;
-          const userPrompt = `Book: "${book.title}"${book.author ? ` by ${book.author}` : ""} (${type})
-
-DNA profile (0 = low pole, 100 = high pole) — this is the crowd-consensus profile after reader adjustments, not the original AI-only read:
-${axesStr}
-
-Recommend the single best DNA neighbour from the canon.`;
-
-          try {
-            const res = await geminiFetchWithFallback(admin, GEMINI_API_KEY, {
-              messages: [
-                { role: "system", content: systemPrompt },
-                { role: "user", content: userPrompt },
-              ],
-              tools: [recommendationTool],
-              tool_choice: { type: "function", function: { name: "render_dna_recommendation" } },
-            }, undefined, isServerKey);
-            if (res.ok) {
-              const data = await res.json();
-              const toolCall = data.choices?.[0]?.message?.tool_calls?.[0];
-              if (toolCall?.function?.arguments) {
-                recommendation = JSON.parse(toolCall.function.arguments);
-                admin
-                  .from("dna_recommendation_cache")
-                  .upsert(
-                    { cache_key: cacheKey, axes_signature: signature, recommendation, model: MODEL },
-                    { onConflict: "cache_key,axes_signature", ignoreDuplicates: true },
-                  )
-                  .then(() => {}, (e: any) => console.error("dna_recommendation_cache write error:", e));
-              }
-            } else {
-              console.error("dna-consensus: Gemini error", res.status, await res.text().catch(() => ""));
-            }
-          } catch (e) {
-            console.error("dna-consensus: Gemini call failed", e);
-          }
-        }
-        // Fall back to whatever was previously cached, if the Gemini call above didn't produce anything —
-        // better to keep showing a slightly-stale recommendation than none at all.
-        if (!recommendation && existingConsensus?.recommendation) {
+        // Nobody has asked for a pick at this point: keep the last one, and the
+        // signature it was made for, so a real answer replaces it later.
+        if (existingConsensus?.recommendation) {
           recommendation = existingConsensus.recommendation;
+          recommendationSignature = existingConsensus.recommendation_signature ?? null;
         }
       }
     }
@@ -378,8 +310,8 @@ Recommend the single best DNA neighbour from the canon.`;
           {
             cache_key: cacheKey,
             consensus,
-            recommendation,
-            recommendation_signature: signature,
+            // Left out when there is none, so a failed read never wipes a stored pick.
+            ...(recommendation ? { recommendation, recommendation_signature: recommendationSignature } : {}),
             updated_at: new Date().toISOString(),
           },
           { onConflict: "cache_key" },

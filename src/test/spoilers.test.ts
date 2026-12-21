@@ -10,6 +10,7 @@ import {
   relationshipKnownAt,
   saveView,
   sceneLinks,
+  summaryOpening,
 } from "@/lib/spoilers";
 
 const ch = (id: string, introducedAt = 0) => ({ id, name: id, role: "supporting", laneId: "", description: "", introducedAt }) as Character;
@@ -66,6 +67,40 @@ describe("relationships", () => {
     expect(at25[0].description).toBe("");
     expect(maskRelationships(rels, events, 82)[0].masked).toBeUndefined();
     expect(maskRelationships(rels, events, 100)).toBe(rels);
+  });
+});
+
+describe("what a held-back relationship may still say", () => {
+  const events = [ev("The Snub", 10, ["liz", "darcy"]), ev("The Letter", 60, ["liz", "darcy", "jane"])];
+  const at = (over: Partial<Relationship>) =>
+    maskRelationships([{ ...rel("liz", "darcy"), description: "x", ...over } as Relationship], events, 25)[0];
+  it("names harmless kinds, never the story", () => {
+    expect(at({ type: "family", description: "Sisters who drift apart." } as Partial<Relationship>)).toMatchObject({ masked: true, kindShown: true, description: "" });
+  });
+  it("keeps romance, rivalry and secret ties unnamed", () => {
+    for (const type of ["romantic", "rival", "antagonistic"]) expect(at({ type } as Partial<Relationship>).kindShown).toBeUndefined();
+    expect(at({ type: "family", description: "Secretly his father." } as Partial<Relationship>).kindShown).toBeUndefined();
+  });
+  it("points to a shared scene only once it has been read", () => {
+    expect(at({ type: "romantic" } as Partial<Relationship>).seenIn).toBe("The Snub");
+    expect(maskRelationships([rel("liz", "jane")], events, 25)[0].seenIn).toBeUndefined();
+  });
+});
+
+describe("summaryOpening", () => {
+  it("stops after the first sentence, not at Mr. or initials", () => {
+    expect(summaryOpening("Mr. Bennet has five daughters. One marries.")).toBe("Mr. Bennet has five daughters.");
+    expect(summaryOpening("In D.H. Lawrence's novel a miner's son paints. He leaves home.")).toBe("In D.H. Lawrence's novel a miner's son paints.");
+  });
+  it("cuts a sentence before it tells the end", () => {
+    expect(summaryOpening("An impoverished student in St. Petersburg murders a cynical pawnbroker to test a theory, only to be crushed by guilt.")).toBe(
+      "An impoverished student in St. Petersburg murders a cynical pawnbroker to test a theory…",
+    );
+  });
+  it("shows a harmless one-sentence summary whole, and nothing when nothing safe is left", () => {
+    expect(summaryOpening("Two tramps wait by a tree for Godot.")).toBe("Two tramps wait by a tree for Godot.");
+    expect(summaryOpening("He ultimately dies.")).toBeNull();
+    expect(summaryOpening("")).toBeNull();
   });
 });
 

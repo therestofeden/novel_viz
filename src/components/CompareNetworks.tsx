@@ -14,7 +14,17 @@ interface Loaded {
 interface Props {
   a: Loaded;
   b: Loaded;
+  /** 0-100: how far each novel may show; 100 when nothing is held back */
+  upToA: number;
+  upToB: number;
 }
+
+const Held = ({ upTo }: { upTo: number }) =>
+  upTo >= 100 ? null : (
+    <p className="mt-1 text-sm text-muted-foreground">
+      {`Spoilers hidden after ${Math.round(upTo)}%. You can change this on the book's page.`}
+    </p>
+  );
 
 const ROLE_TIER: Record<string, number> = {
   protagonist: 5,
@@ -70,8 +80,12 @@ function archetypeMatches(a: NovelAnalysis, b: NovelAnalysis): ArchMatch[] {
   return matches;
 }
 
-export const CompareNetworks = ({ a, b }: Props) => {
-  const matches = useMemo(() => archetypeMatches(a.analysis, b.analysis), [a, b]);
+export const CompareNetworks = ({ a, b, upToA, upToB }: Props) => {
+  // Who turns out to be the antagonist is a spoiler, so this waits for both books.
+  const matches = useMemo(
+    () => (upToA >= 100 && upToB >= 100 ? archetypeMatches(a.analysis, b.analysis) : []),
+    [a, b, upToA, upToB],
+  );
 
   return (
     <div className="ink-border bg-card">
@@ -85,18 +99,20 @@ export const CompareNetworks = ({ a, b }: Props) => {
             <div className="border-b border-foreground/30 px-4 py-2">
               <div className="meta text-muted-foreground">A</div>
               <div className="font-serif text-base italic">{a.title}</div>
+              <Held upTo={upToA} />
             </div>
             <div className="[&_h3]:hidden [&_button[aria-label='Zoom_in']]:hidden">
-              <CharacterNetwork analysis={a.analysis} cacheKey={a.cache_key} />
+              <CharacterNetwork analysis={a.analysis} cacheKey={a.cache_key} progress={upToA} />
             </div>
           </div>
           <div className="border-t border-foreground md:border-l-0 md:border-t-0">
             <div className="border-b border-foreground/30 px-4 py-2">
               <div className="meta text-muted-foreground">B</div>
               <div className="font-serif text-base italic">{b.title}</div>
+              <Held upTo={upToB} />
             </div>
             <div>
-              <CharacterNetwork analysis={b.analysis} cacheKey={b.cache_key} />
+              <CharacterNetwork analysis={b.analysis} cacheKey={b.cache_key} progress={upToB} />
             </div>
           </div>
         </div>

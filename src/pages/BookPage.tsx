@@ -286,7 +286,7 @@ const BookPage = () => {
       <BookPageHeader />
 
       <main>
-        <BookHero analysis={analysis} cacheKey={cacheKey} coverUrl={coverUrl} slug={slug} onStatus={setReadingStatus} />
+        <BookHero analysis={analysis} cacheKey={cacheKey} coverUrl={coverUrl} slug={slug} onStatus={setReadingStatus} holdBack={holdBack} />
         <DnaTraits analysis={analysis} hideEnding={holdBack} />
 
         {/* ===================== DNA — no longer a tab =====================
@@ -475,7 +475,12 @@ const BookPage = () => {
           <h2 className="px-4 pb-4 pt-8 font-serif text-[1.75rem] font-normal leading-tight tracking-[-0.015em] md:px-8 md:pt-12 md:text-[2.5rem]">
             Your notes
           </h2>
-          <ReaderNotes cacheKey={cacheKey} bookTitle={analysis.title} bookAuthor={analysis.author} />
+          <ReaderNotes
+            cacheKey={cacheKey}
+            bookTitle={analysis.title}
+            bookAuthor={analysis.author}
+            ideas={isNonFiction(analysis) ? analysis.ideaCards : undefined}
+          />
         </section>
 
         {/* ===================== THE READING =====================

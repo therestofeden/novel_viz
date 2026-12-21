@@ -74,13 +74,24 @@ describe("AI calls on the book page wait for the reader", () => {
     }
   });
 
-  it("moving a quality does ask for a new recommendation", async () => {
+  it("moving a quality asks for nothing; the button does", async () => {
     open();
     await screen.findByText("Map this book");
     act(() => { window.dispatchEvent(new Event(OPEN_DNA_EVENT)); });
     const bar = (await screen.findAllByRole("slider"))[0];
     fireEvent.keyDown(bar, { key: "ArrowRight" });
-    await waitFor(() => expect(m.invoke.mock.calls.some(([n, o]) => String(n).startsWith("recommend-by-dna") && !o.body.cached_only)).toBe(true), { timeout: 3000 });
+    await settle(1300);
+    const asked = () => m.invoke.mock.calls.filter(([n]) => String(n).startsWith("recommend-by-dna"));
+    expect(asked()).toHaveLength(0);
+    m.invoke.mockResolvedValue({ data: { recommendation: { title: "Cranford", author: "Elizabeth Gaskell", similarity: 82, why: "w", shared_axes: [], divergent_axes: [] } }, error: null });
+    fireEvent.click(screen.getByRole("button", { name: "Suggest a book for my version" }));
+    expect(await screen.findByText(/For your version:/)).toHaveTextContent("Cranford by Elizabeth Gaskell");
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0][1].body.cached_only).toBeUndefined();
+    // moving again: that answer was for another version
+    fireEvent.keyDown(bar, { key: "ArrowRight" });
+    expect(await screen.findByRole("button", { name: "Suggest a book for my version" })).toBeInTheDocument();
+    expect(screen.queryByText(/For your version:/)).toBeNull();
   });
 
   it("clearing a saved take is still saved", async () => {

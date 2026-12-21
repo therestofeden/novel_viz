@@ -9,11 +9,15 @@ import { emitShelfChanged, onShelfChanged } from "@/lib/shelf-events";
 import { useAuth } from "@/hooks/useAuth";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useMembership } from "@/hooks/useMembership";
+import { useIdeaNotes } from "@/hooks/useIdeaNotes";
+import type { IdeaCard } from "@/lib/novel-types";
 
 interface Props {
   cacheKey: string | null;
   bookTitle: string;
   bookAuthor?: string;
+  /** non-fiction: the reader's notes on these ideas are listed here too */
+  ideas?: IdeaCard[];
 }
 
 /**
@@ -24,7 +28,9 @@ interface Props {
  *  - Signed in, book not shelved → offer to add to shelf first
  *  - Signed in, book shelved    → editable textarea, auto-saves on blur
  */
-export function ReaderNotes({ cacheKey, bookTitle, bookAuthor }: Props) {
+export function ReaderNotes({ cacheKey, bookTitle, bookAuthor, ideas }: Props) {
+  const { marks } = useIdeaNotes(cacheKey ?? bookTitle, ideas);
+  const ideaNotes = Object.values(marks).filter((m) => m.note.trim());
   const { user } = useAuth();
   const membership = useMembership();
   // 2026-11-18: writing notes is a members' feature (the shelf_books trigger
@@ -305,6 +311,25 @@ export function ReaderNotes({ cacheKey, bookTitle, bookAuthor }: Props) {
                 )}
               </div>
             </div>
+          )}
+
+          {ideaNotes.length > 0 && (
+            <section className="mt-5 border-t border-foreground/20 pt-4">
+              <h3 className="text-[15px] font-semibold">On the ideas</h3>
+              <ul className="mt-3 space-y-4">
+                {ideaNotes.map((m) => (
+                  <li key={m.ideaId} className="border-l-2 border-foreground/30 pl-3">
+                    {m.claim && <p className="text-sm leading-snug text-muted-foreground">{m.claim}</p>}
+                    <p className="mt-1 whitespace-pre-wrap font-serif text-base leading-relaxed">{m.note}</p>
+                  </li>
+                ))}
+              </ul>
+              {!user && (
+                <p className="mt-3 text-sm text-muted-foreground">
+                  Kept in this browser. Sign in to have them everywhere.
+                </p>
+              )}
+            </section>
           )}
         </div>
       )}

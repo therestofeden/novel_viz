@@ -80,6 +80,7 @@ import { EssayGate } from "@/components/EssayGate";
 import { SpoilerStrip } from "@/components/SpoilerStrip";
 import type { ReadingStatus } from "@/components/ReadingStatusControl";
 import { useSpoilerView } from "@/hooks/useSpoilerView";
+import { summaryOpening } from "@/lib/spoilers";
 import { tokenOverlap } from "@/lib/token-overlap";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -93,16 +94,6 @@ import { isLikelyTypoOf } from "@/lib/typo-match";
 // TakeawaysTab.tsx, which both learned this lesson earlier). A network-level
 // stall (not a clean error/rejection — the class AbortSignal.timeout catches
 // that a plain `await fetch()` cannot) previously meant these just hung:
-//  - PREFETCH_TIMEOUT_MS: prefetchAnalysis() below hits analyze-novel with
-//    prefetch:true. On a cache hit this resolves in well under a second, but
-//    a cache MISS falls through to a real Gemini generation, so this needs
-//    the same headroom as TakeawaysTab's QUESTIONS_FETCH_TIMEOUT_MS — server
-//    hard-caps at MAX_TOTAL_MS=90_000 (supabase/functions/_shared/gemini.ts),
-//    so 100_000 gives the same margin. Without this, a stalled prefetch left
-//    its title permanently marked "prefetched" in prefetchedRef (the .catch
-//    that clears it on failure never fires on a hang, only on a real
-//    rejection) — silently disabling prefetch for that title for the rest of
-//    the session, plus tying up a keepalive connection indefinitely.
 //  - LOCAL_INDEX_TIMEOUT_MS / SEARCH_SUGGEST_TIMEOUT_MS: popular-books and
 //    search-books are both plain DB-backed reads with no Gemini dependency —
 //    search-books' own worst-case server budget is OL_TOTAL_BUDGET_MS=3500ms
@@ -113,7 +104,6 @@ import { isLikelyTypoOf } from "@/lib/typo-match";
 //    hang there left setSuggestLoading(true) permanently stuck — the
 //    autocomplete dropdown's own `finally` that clears it never runs because
 //    a hung fetch never resolves OR rejects, so the spinner just never stops.
-const PREFETCH_TIMEOUT_MS = 100_000;
 const LOCAL_INDEX_TIMEOUT_MS = 8_000;
 const SEARCH_SUGGEST_TIMEOUT_MS = 8_000;
 // ANALYSIS_IDLE_TIMEOUT_MS: the main fetchAnalysis() SSE call below — the
@@ -454,30 +444,10 @@ const Index = () => {
 
   // Random sample of seed titles, fixed for the lifetime of this mount.
   const seedSuggestions = useMemo(() => sampleSuggestions(6), []);
-  // Track which titles we've already prefetched on hover to avoid duplicate work.
-  const prefetchedRef = useRef<Set<string>>(new Set());
-
-  const prefetchAnalysis = (bookTitle: string) => {
-    const key = bookTitle.trim().toLowerCase();
-    if (!key || prefetchedRef.current.has(key)) return;
-    prefetchedRef.current.add(key);
-    // Fire-and-forget. The edge function will warm the cache; if there's a hit,
-    // the actual click resolves in <300ms.
-    const url = functionUrl("analyze-novel");
-    fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
-      },
-      body: JSON.stringify({ title: bookTitle, prefetch: true, ...(geminiKey ? { gemini_key: geminiKey } : {}) }),
-      keepalive: true,
-      signal: AbortSignal.timeout(PREFETCH_TIMEOUT_MS),
-    }).catch(() => {
-      // Silent — prefetch is best-effort.
-      prefetchedRef.current.delete(key);
-    });
-  };
+  // 2026-12-21 (Stefano: AI only on a tap): pointing at or touching a title used
+  // to start mapping it, and the home page asked for eight popular titles on
+  // every load. A miss is a paid generation, so a map now starts only when the
+  // reader opens the book.
 
   // Autocomplete
   const [suggestions, setSuggestions] = useState<BookSuggestion[]>([]);
@@ -569,15 +539,6 @@ const Index = () => {
             normAuthor,
             normHaystack: `${normTitle} ${normAuthor}`,
           };
-        });
-        // Warm the top-N most popular analyses in the background. These are
-        // already-cached on the server (popular-books surfaces analyzed titles),
-        // so the prefetch round-trip just confirms the hit and primes our local
-        // de-dup set — making the first click on any popular title feel instant.
-        // Staggered to avoid a thundering herd against the edge function.
-        const topN = rows.slice(0, 8);
-        topN.forEach((b, i) => {
-          setTimeout(() => prefetchAnalysis(b.title), 250 + i * 120);
         });
       })
       .catch(() => { /* non-fatal — falls back to network search */ });
@@ -1513,22 +1474,8 @@ const Index = () => {
                         <li key={s.key + i} role="option" aria-selected={i === activeIndex}>
                           <button
                             type="button"
-                            onMouseEnter={() => {
-                              setActiveIndex(i);
-                              const hint = s.author && s.author !== "Unknown" ? `${s.title} by ${s.author}` : s.title;
-                              prefetchAnalysis(hint);
-                            }}
-                            onTouchStart={() => {
-                              // Mobile has no hover — onMouseEnter never fires before a tap,
-                              // so touch users got zero benefit from the prefetch-on-hover
-                              // mechanism above. touchstart fires ~100-300ms before the click
-                              // that follows a tap, which is enough head start for the backend
-                              // cache lookup (or in-flight dedup) to resolve before the user's
-                              // finger lifts. Mirrors the onMouseEnter hint logic exactly.
-                              setActiveIndex(i);
-                              const hint = s.author && s.author !== "Unknown" ? `${s.title} by ${s.author}` : s.title;
-                              prefetchAnalysis(hint);
-                            }}
+                            onMouseEnter={() => setActiveIndex(i)}
+                            onTouchStart={() => setActiveIndex(i)}
                             onClick={() => pickSuggestion(s)}
                             className={cn(
                               "flex w-full items-baseline gap-3 border-b border-foreground/20 px-4 py-3 text-left transition-colors",
@@ -1769,9 +1716,6 @@ const Index = () => {
                           {i > 0 && (i === 2 ? " or " : ", ")}
                           <button
                             type="button"
-                            onMouseEnter={() => prefetchAnalysis(s)}
-                            onFocus={() => prefetchAnalysis(s)}
-                            onTouchStart={() => prefetchAnalysis(s)}
                             onClick={() => {
                               setTitle(s);
                               fetchAnalysis(s);
@@ -1842,7 +1786,9 @@ const Index = () => {
                   </p>
                 )}
                 <p className="mt-3 max-w-3xl font-serif text-sm leading-relaxed text-muted-foreground md:text-base">
-                  {analysisPreview.summary}
+                  {analysisPreview.bookType === "nonfiction"
+                    ? analysisPreview.summary
+                    : summaryOpening(analysisPreview.summary)}
                 </p>
               </div>
               <div className="col-span-12 px-4 py-6 md:col-span-3 md:border-l md:py-8">
@@ -1870,6 +1816,7 @@ const Index = () => {
               coverUrl={coverUrl}
               slug={slug ?? undefined}
               onStatus={setReadingStatus}
+              holdBack={holdBack}
               extraActions={
                 activeRefinement ? (
                   <div className="meta inline-flex items-center gap-2 border border-foreground bg-foreground px-3 py-1.5 text-background">
@@ -2032,7 +1979,12 @@ const Index = () => {
             )}
 
             {/* ===================== READING NOTES ===================== */}
-            <ReaderNotes cacheKey={cacheKey} bookTitle={analysis.title} bookAuthor={analysis.author} />
+            <ReaderNotes
+            cacheKey={cacheKey}
+            bookTitle={analysis.title}
+            bookAuthor={analysis.author}
+            ideas={isNonFiction(analysis) ? analysis.ideaCards : undefined}
+          />
 
             {/* ===================== READER'S NOTES ===================== */}
             <section className="grid grid-cols-12 gap-0">

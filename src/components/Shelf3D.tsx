@@ -472,8 +472,8 @@ export function ShelfReadingRoom({
   const dna = shelfGlyph(book);
   const defining = dna ? definingAxes(dna, 3) : [];
   return (
-    <div className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-4 border border-foreground bg-card p-4 md:gap-10 md:p-8">
-      <div className="w-[84px] md:w-[160px]">
+    <div className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-4 border border-foreground bg-card p-4 md:gap-x-10 md:p-8">
+      <div className="w-[84px] md:row-span-2 md:w-[160px]">
         {dna ? (
           <DnaGlyph analysis={dna} variant="page" size={160} className="h-auto w-full" />
         ) : (
@@ -499,8 +499,11 @@ export function ShelfReadingRoom({
             ))}
           </div>
         )}
-        {children && <div className="mt-4 flex flex-wrap items-center gap-2">{children}</div>}
       </div>
+      {/* Phones: the full width of the card. Beside the glyph, "Want to read" overlapped its neighbour. */}
+      {children && (
+        <div className="col-span-2 flex flex-wrap items-center gap-2 md:col-span-1 md:col-start-2">{children}</div>
+      )}
     </div>
   );
 }

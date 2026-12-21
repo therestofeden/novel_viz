@@ -20,12 +20,15 @@ import {
   isFiction,
 } from "@/lib/novel-types";
 import { CompareNetworks } from "@/components/CompareNetworks";
+import { compare } from "@/lib/dna-similarity";
+import { type SpoilerView, defaultView, isAhead, loadView } from "@/lib/spoilers";
 
 type ShelfBook = {
   id: string;
   cache_key: string;
   title: string;
   author: string;
+  status: string;
 };
 
 type Loaded = {
@@ -33,7 +36,12 @@ type Loaded = {
   title: string;
   author: string;
   analysis: NovelAnalysis;
+  /** how far this reader has let this book show, as on its own page */
+  spoilers: SpoilerView;
 };
+
+/** What the views draw up to: 100 when nothing is held back. */
+const shownUpTo = (l: Loaded) => (l.spoilers.showAll ? 100 : l.spoilers.progress);
 
 const Compare = () => {
   const { session, user, loading } = useAuth();
@@ -59,7 +67,7 @@ const Compare = () => {
       setBusy(true);
       const { data } = await supabase
         .from("shelf_books")
-        .select("id, cache_key, title, author")
+        .select("id, cache_key, title, author, status")
         .order("added_at", { ascending: false });
       if (cancelled) return;
       setShelf(data ?? []);
@@ -82,11 +90,13 @@ const Compare = () => {
       toast.error("Couldn't load analysis");
       return;
     }
+    const finished = shelf.find((s) => s.cache_key === data.cache_key)?.status === "finished";
     const loaded: Loaded = {
       cache_key: data.cache_key,
       title: data.title,
       author: data.author,
       analysis: normalizeAnalysis(data.analysis as Record<string, unknown>),
+      spoilers: loadView(data.cache_key, finished) ?? defaultView(finished),
     };
     if (slot === "a") setA(loaded);
     else setB(loaded);
@@ -204,8 +214,8 @@ const Compare = () => {
               <div className="ink-border bg-card p-8">
                 <div className="meta text-muted-foreground">Awaiting selection</div>
                 <p className="mt-3 max-w-xl font-serif italic text-muted-foreground">
-                  Pick one book on each side. The DNA, characters and lanes will diff in place — no
-                  reload, no spoilers introduced.
+                  Pick one book on each side to compare their DNA and their characters. A novel you
+                  haven't finished stays at the spoiler setting from its own page.
                 </p>
               </div>
             )}
@@ -302,15 +312,17 @@ interface DiffBodyProps {
   b: Loaded;
 }
 
-// Lookup axis meta from either fiction or NF dictionaries
-function getAxisMeta(id: string) {
-  return (
-    DNA_AXIS_META[id as DnaAxisId] ??
-    NF_DNA_AXIS_META[id as NfDnaAxisId] ?? { name: id, low: "", high: "", description: "" }
-  );
+// Two ids (prose_density, political_charge) exist in both sets with their own
+// wording, so the lookup has to know which kind of book it is.
+function getAxisMeta(id: string, fiction: boolean) {
+  const f = DNA_AXIS_META[id as DnaAxisId];
+  const nf = NF_DNA_AXIS_META[id as NfDnaAxisId];
+  return (fiction ? f ?? nf : nf ?? f) ?? { name: id, low: "", high: "", description: "" };
 }
 
 const DiffBody = ({ a, b }: DiffBodyProps) => {
+  // A novel and a non-fiction book are scored on different qualities.
+  const sameKind = isFiction(a.analysis) === isFiction(b.analysis);
   const aAxes = useMemo(() => indexAxes(a.analysis), [a]);
   const bAxes = useMemo(() => indexAxes(b.analysis), [b]);
 
@@ -320,7 +332,8 @@ const DiffBody = ({ a, b }: DiffBodyProps) => {
     const ids = new Set<string>();
     for (const ax of a.analysis.dna?.axes ?? []) ids.add(ax.id);
     for (const ax of b.analysis.dna?.axes ?? []) ids.add(ax.id);
-    const canonical = [...DNA_AXIS_IDS, ...NF_DNA_AXIS_IDS] as string[];
+    // A Set, because the two lists share ids: they used to be counted twice.
+    const canonical = [...new Set<string>([...DNA_AXIS_IDS, ...NF_DNA_AXIS_IDS])];
     const ordered = canonical.filter((id) => ids.has(id));
     // Append any unrecognised axis IDs at the end
     for (const id of ids) if (!ordered.includes(id)) ordered.push(id);
@@ -332,15 +345,12 @@ const DiffBody = ({ a, b }: DiffBodyProps) => {
     const av = aAxes.get(id)?.score ?? null;
     const bv = bAxes.get(id)?.score ?? null;
     const delta = av != null && bv != null ? Math.abs(av - bv) : null;
-    return { id, meta: getAxisMeta(id), a: av, b: bv, delta };
+    return { id, meta: getAxisMeta(id, isFiction(a.analysis)), a: av, b: bv, delta };
   });
 
   const validDeltas = rows.filter((r) => r.delta != null) as Array<typeof rows[number] & { delta: number }>;
-  const meanDelta =
-    validDeltas.length > 0
-      ? validDeltas.reduce((s, r) => s + r.delta, 0) / validDeltas.length
-      : 0;
-  const kinship = Math.max(0, Math.min(100, Math.round(100 - meanDelta)));
+  // The same measure as "% match" on the book page.
+  const match = sameKind ? compare(a.analysis.dna?.axes ?? [], b.analysis.dna?.axes ?? [])?.matchPct ?? null : null;
 
   const sharedAxes = [...validDeltas].sort((x, y) => x.delta - y.delta).slice(0, 3);
   const divergentAxes = [...validDeltas].sort((x, y) => y.delta - x.delta).slice(0, 3);
@@ -348,12 +358,21 @@ const DiffBody = ({ a, b }: DiffBodyProps) => {
   return (
     <div className="space-y-10">
       {/* Verdict bar */}
+      {match === null ? (
+        <div className="ink-border bg-card p-6">
+          <p className="max-w-2xl font-serif text-xl leading-snug">
+            {sameKind
+              ? "One of these books doesn't have enough DNA to compare."
+              : "One is a novel and one is non-fiction. They are measured on different qualities, so there is no match to give."}
+          </p>
+        </div>
+      ) : (
       <div className="ink-border bg-card">
         <div className="grid grid-cols-12">
           <div className="col-span-12 border-b border-foreground px-4 py-4 md:col-span-4 md:border-b-0 md:border-r">
-            <div className="meta text-muted-foreground">Kinship score</div>
-            <div className="display-num mt-1 text-6xl text-primary">{kinship}</div>
-            <div className="meta mt-1 text-muted-foreground">/100 · 12-axis mean closeness</div>
+            <div className="meta text-muted-foreground">Match</div>
+            <div className="display-num mt-1 text-6xl text-primary">{match}%</div>
+            <div className="mt-1 text-sm text-muted-foreground">Measured the same way as on a book's page</div>
           </div>
           <div className="col-span-12 border-b border-foreground px-4 py-4 md:col-span-4 md:border-b-0 md:border-r">
             <div className="meta text-muted-foreground">Closest on</div>
@@ -377,11 +396,13 @@ const DiffBody = ({ a, b }: DiffBodyProps) => {
           </div>
         </div>
       </div>
+      )}
 
       {/* Side-by-side networks + archetype matches */}
-      <CompareNetworks a={a} b={b} />
+      <CompareNetworks a={a} b={b} upToA={shownUpTo(a)} upToB={shownUpTo(b)} />
 
       {/* DNA diff table */}
+      {match !== null && (
       <div>
         <div className="meta mb-4 flex items-center gap-3 text-muted-foreground">
           <span className="inline-block h-2 w-2 bg-foreground" />
@@ -427,6 +448,7 @@ const DiffBody = ({ a, b }: DiffBodyProps) => {
           })}
         </div>
       </div>
+      )}
 
       {/* Cast & lanes */}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -456,9 +478,10 @@ const ScoreCell = ({ value }: { value: number | null }) => {
 
 const SidePanel = ({ side, loaded }: { side: string; loaded: Loaded }) => {
   const fiction = isFiction(loaded.analysis) ? loaded.analysis : null;
-  const chars = fiction?.characters ?? [];
-  const lanes = fiction?.lanes ?? [];
-  const events = fiction?.events ?? [];
+  const upTo = shownUpTo(loaded);
+  const chars = (fiction?.characters ?? []).filter((c) => !isAhead(c.introducedAt ?? 0, upTo));
+  const events = (fiction?.events ?? []).filter((e) => !isAhead(e.position, upTo));
+  const lanes = (fiction?.lanes ?? []).filter((l) => upTo >= 100 || events.some((e) => e.laneId === l.id));
   return (
     <div className="ink-border bg-card">
       <div className="border-b border-foreground px-4 py-3">

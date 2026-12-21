@@ -40,6 +40,12 @@ type ShelfBook = {
   rating: number | null;
 };
 
+/** One control in the header: plain words on a phone, icon and small caps from md up. */
+const NAV_ITEM =
+  "meta flex min-h-[44px] flex-1 items-center justify-center gap-2 whitespace-nowrap border-foreground px-1.5 hover:bg-foreground/10 " +
+  "max-md:font-sans max-md:text-[13px] max-md:font-medium max-md:normal-case max-md:tracking-normal max-md:[&>svg]:hidden " +
+  "md:flex-none md:border-l md:px-4 md:py-4";
+
 const Shelf = () => {
   const { session, user, loading, signOut } = useAuth();
   const membership = useMembership();
@@ -319,10 +325,12 @@ const Shelf = () => {
       </div>
       {/* Masthead */}
       <header className="ink-border-b">
-        <div className="container mx-auto flex items-stretch justify-between">
+        {/* Phones: the controls get their own row. In one row they ran to 650px,
+            and Sign out, the theme switch and feedback couldn't be reached. */}
+        <div className="container mx-auto flex flex-col items-stretch justify-between px-0 md:flex-row md:px-8">
           <Link
             to="/"
-            className="group flex items-center gap-3 border-r border-foreground px-4 py-4 transition-colors hover:bg-foreground/10"
+            className="group flex items-center gap-3 border-foreground px-4 py-4 transition-colors hover:bg-foreground/10 md:border-r"
           >
             <NovelVizLogo size={48} className="text-foreground transition-colors group-hover:text-[#5ba3d9]" />
             <div className="leading-none">
@@ -330,16 +338,16 @@ const Shelf = () => {
               <div className="meta mt-1 text-muted-foreground">Visualize any book</div>
             </div>
           </Link>
-          <div className="flex items-stretch">
+          <div className="flex flex-wrap items-stretch border-t border-foreground md:flex-nowrap md:border-t-0">
             <Link
               to="/anti-shelf"
-              className="meta flex items-center gap-2 border-l border-foreground px-4 py-4 hover:bg-foreground/10"
+              className={NAV_ITEM}
             >
               <Sparkles className="h-3.5 w-3.5" /> Anti-Shelf
             </Link>
             <Link
               to="/compare"
-              className="meta flex items-center gap-2 border-l border-foreground px-4 py-4 hover:bg-foreground/10"
+              className={NAV_ITEM}
             >
               <ArrowLeftRight className="h-3.5 w-3.5" /> Compare
             </Link>
@@ -349,22 +357,22 @@ const Shelf = () => {
               <button
                 type="button"
                 onClick={() => membership.openMembership()}
-                className="meta flex items-center gap-2 border-l border-foreground px-4 py-4 hover:bg-foreground/10"
+                className={NAV_ITEM}
               >
                 <BadgeCheck className="h-3.5 w-3.5" /> {membership.isMember ? "Member" : "Membership"}
               </button>
             )}
-            <ThemeToggle className="border-l border-foreground px-4" />
+            <ThemeToggle className="border-foreground md:border-l md:px-4" />
             <button
               onClick={async () => {
                 await signOut();
                 navigate("/");
               }}
-              className="meta flex items-center gap-2 border-l border-foreground px-4 py-4 hover:bg-foreground/10"
+              className={NAV_ITEM}
             >
               <LogOut className="h-3.5 w-3.5" /> Sign out
             </button>
-            <FeedbackButton page="shelf" className="border-l border-foreground py-4" />
+            <FeedbackButton page="shelf" className={cn(NAV_ITEM, "text-foreground md:text-muted-foreground")} />
           </div>
         </div>
       </header>
@@ -470,7 +478,7 @@ const Shelf = () => {
                       >
                         Open book page
                       </Link>
-                      <ReadingStatusControl value={b.status} onChange={(s) => changeStatus(b, s)} title={b.title} />
+                      <ReadingStatusControl compact value={b.status} onChange={(s) => changeStatus(b, s)} title={b.title} />
                       {b.status === "finished" && <RatingControl value={b.rating} onChange={(r) => setRating(b, r)} />}
                       <button
                         type="button"

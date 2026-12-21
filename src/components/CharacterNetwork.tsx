@@ -52,7 +52,8 @@ const REL_STYLE: Record<
 };
 /** The reader hasn't got far enough to be told what this one is. */
 const MASKED_STYLE = { tone: "neutral" as RelTone, dash: "2 4", label: "Connected" };
-const relStyle = (r: MaskedRelationship) => (r.masked ? MASKED_STYLE : REL_STYLE[r.type] || REL_STYLE.acquaintance);
+const relStyle = (r: MaskedRelationship) =>
+  r.masked && !r.kindShown ? MASKED_STYLE : REL_STYLE[r.type] || REL_STYLE.acquaintance;
 const toneColor = (tone: RelTone) =>
   tone === "positive"
     ? "hsl(var(--primary))"
@@ -565,14 +566,14 @@ export const CharacterNetwork = ({
                 if (!a || !b) return null;
                 if (isHidden(a.char) || isHidden(b.char)) return null;
                 const style = relStyle(r);
-                const strength = r.masked ? 1 : r.strength ?? REL_DEFAULT_STRENGTH[r.type] ?? 2;
+                const strength = r.masked && !r.kindShown ? 1 : r.strength ?? REL_DEFAULT_STRENGTH[r.type] ?? 2;
                 const isRelSelected = selectedRelIdx === i;
                 const isFocusEdge =
                   isRelSelected ||
                   (focused && (focused === r.fromId || focused === r.toId));
                 const isFaded =
                   (focused || selectedRelIdx !== null) && !isFocusEdge;
-                const stroke = r.masked ? "hsl(var(--foreground) / 0.75)" : toneColor(style.tone);
+                const stroke = r.masked && !r.kindShown ? "hsl(var(--foreground) / 0.75)" : toneColor(style.tone);
                 return (
                   <g key={i} opacity={isFaded ? 0.08 : isFocusEdge ? 1 : 0.8}>
                     {/* Wide invisible hit target for easier clicking */}
@@ -597,7 +598,7 @@ export const CharacterNetwork = ({
                       y2={b.y}
                       stroke={stroke}
                       strokeWidth={
-                        isFocusEdge ? Math.max(2.4, strength * 0.85) : r.masked ? 1.5 : 1 + strength * 0.4
+                        isFocusEdge ? Math.max(2.4, strength * 0.85) : r.masked && !r.kindShown ? 1.5 : 1 + strength * 0.4
                       }
                       strokeDasharray={style.dash}
                       strokeLinecap="butt"
@@ -608,7 +609,7 @@ export const CharacterNetwork = ({
                     />
                     {/* only where the line is long enough to carry it: on short ones it
                         landed on a name, and the panel says it anyway */}
-                    {isFocusEdge && !r.masked && Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r > label.fontSize * 10 && (
+                    {isFocusEdge && (!r.masked || r.kindShown) && Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r > label.fontSize * 10 && (
                       <text
                         x={(a.x + b.x) / 2}
                         y={(a.y + b.y) / 2 - 6}
@@ -849,7 +850,7 @@ export const CharacterNetwork = ({
                 <Legend
                   conflict={activeConflict}
                   hasScenes={visibleScenes.length > 0}
-                  hasMasked={rels.some((r) => r.masked)}
+                  hasMasked={rels.some((r) => r.masked && !r.kindShown)}
                 />
               </motion.div>
             )}
@@ -1072,10 +1073,10 @@ function CharPanel({
                     </button>
                     <button
                       onClick={() => onSelectRelationship(rel)}
-                      className="ml-auto flex-none py-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                      className="ml-auto max-w-[55%] py-1.5 text-right text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                       aria-label={`${style.label}: how ${char.name} and ${other.name} are connected`}
                     >
-                      {style.label}
+                      {rel.masked && !rel.kindShown && rel.seenIn ? `Seen in “${rel.seenIn}”` : style.label}
                     </button>
                   </li>
                 );
@@ -1139,7 +1140,13 @@ function RelPanel({
           {style.label}
         </div>
         <p className={cn("mt-3 text-[15px] leading-relaxed", rel.masked && "text-muted-foreground")}>
-          {rel.masked ? "How they're connected gives something away. It opens as you read on." : rel.description}
+          {!rel.masked
+            ? rel.description
+            : rel.kindShown
+              ? "The rest of their story opens as you read on."
+              : rel.seenIn
+                ? `You have seen them together in “${rel.seenIn}”. What they are to each other opens as you read on.`
+                : "How they're connected gives something away. It opens as you read on."}
         </p>
       </div>
       {events.length > 0 && onSelectEventId && (

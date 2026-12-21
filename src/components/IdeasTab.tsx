@@ -5,11 +5,11 @@
  *   Outline — hierarchical collapsible tree: thesis → pillars → evidence/implication
  *   Cards   — idea cards with tag, full-sentence claim, evidence, per-idea note, star
  *
- * Stars and notes are persisted to localStorage keyed by cacheKey.
- * Phase 2 will migrate persistence to Supabase shelf_books.idea_annotations.
+ * Stars and notes belong to the reader's account (hooks/useIdeaNotes), or to
+ * this browser while they are signed out.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Star, StickyNote } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -19,6 +19,7 @@ import {
   IdeaCardTag,
   NonFictionAnalysis,
 } from "@/lib/novel-types";
+import { useIdeaNotes } from "@/hooks/useIdeaNotes";
 import { cn } from "@/lib/utils";
 
 // ─── Tag meta ─────────────────────────────────────────────────────────────────
@@ -35,31 +36,6 @@ const TAG_META: Record<IdeaCardTag, { label: string; bg: string; text: string }>
   // counterpoint: destructive token already ships with a paired foreground
   counterpoint:       { label: "Counterpoint", bg: "hsl(var(--destructive))",         text: "hsl(var(--destructive-foreground))" },
 };
-
-// ─── Persistence helpers (localStorage Phase 1) ───────────────────────────────
-
-function storageKey(cacheKey: string) {
-  return `nviz_ideas_${cacheKey}`;
-}
-
-interface StoredData {
-  stars: string[];
-  notes: Record<string, string>;
-}
-
-function loadStored(cacheKey: string): StoredData {
-  try {
-    const raw = localStorage.getItem(storageKey(cacheKey));
-    if (raw) return JSON.parse(raw) as StoredData;
-  } catch { /* ignore */ }
-  return { stars: [], notes: {} };
-}
-
-function saveStored(cacheKey: string, data: StoredData) {
-  try {
-    localStorage.setItem(storageKey(cacheKey), JSON.stringify(data));
-  } catch { /* ignore */ }
-}
 
 // ─── Outline view ─────────────────────────────────────────────────────────────
 
@@ -229,7 +205,10 @@ function IdeaCardItem({ card, starred, note, onStar, onNoteChange }: CardProps) 
   const tm = TAG_META[card.tag] ?? TAG_META.supporting_argument;
 
   // sync if note changes externally
-  useEffect(() => { setLocalNote(note); }, [note]);
+  useEffect(() => {
+    setLocalNote(note);
+    if (note) setNoteOpen(true); // notes arrive after the cards do
+  }, [note]);
 
   const handleNoteChange = useCallback(
     (val: string) => {
@@ -243,36 +222,36 @@ function IdeaCardItem({ card, starred, note, onStar, onNoteChange }: CardProps) 
   return (
     <div className="ink-border bg-card">
       {/* Card header */}
-      <div className="flex items-center justify-between border-b border-foreground/10 px-4 py-2">
+      <div className="flex items-center justify-between border-b border-foreground/10 py-0.5 pl-4 pr-1">
         <span
           className="meta px-1.5 py-0.5 text-[9px]"
           style={{ background: tm.bg, color: tm.text }}
         >
           {tm.label}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center">
           <button
             onClick={() => { setNoteOpen((o) => !o); }}
             className={cn(
-              "transition-colors",
-              noteOpen || note
-                ? "text-primary"
-                : "text-foreground/20 hover:text-foreground/50",
+              "flex h-11 w-11 items-center justify-center transition-colors",
+              noteOpen || note ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
-            aria-label="Toggle note"
+            aria-label={note ? "Your note on this idea" : "Add a note on this idea"}
+            aria-expanded={noteOpen}
           >
-            <StickyNote className="h-3.5 w-3.5" />
+            <StickyNote className="h-[18px] w-[18px]" fill={note ? "currentColor" : "none"} fillOpacity={0.2} />
           </button>
           <button
             onClick={onStar}
             className={cn(
-              "transition-colors",
-              starred ? "text-primary" : "text-foreground/20 hover:text-foreground/50",
+              "flex h-11 w-11 items-center justify-center transition-colors",
+              starred ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
-            aria-label={starred ? "Unstar" : "Star this idea"}
+            aria-label={starred ? "Take the star off" : "Star this idea"}
+            aria-pressed={starred}
           >
             <Star
-              className="h-3.5 w-3.5"
+              className="h-[18px] w-[18px]"
               fill={starred ? "currentColor" : "none"}
             />
           </button>
@@ -333,12 +312,15 @@ function CardsView({
   onStar: (id: string) => void;
   onNoteChange: (id: string, note: string) => void;
 }) {
-  const [filter, setFilter] = useState<IdeaCardTag | "all">("all");
+  const [picked, setFilter] = useState<IdeaCardTag | "all" | "starred">("all");
+  // Taking the last star off leaves the starred view.
+  const filter = picked === "starred" && !cards.some((c) => stars.has(c.id)) ? "all" : picked;
   const tagOrder: IdeaCardTag[] = [
     "core_thesis", "supporting_argument", "evidence", "implication", "counterpoint",
   ];
   const presentTags = tagOrder.filter((t) => cards.some((c) => c.tag === t));
-  const filtered = filter === "all" ? cards : cards.filter((c) => c.tag === filter);
+  const filtered =
+    filter === "all" ? cards : cards.filter((c) => (filter === "starred" ? stars.has(c.id) : c.tag === filter));
 
   return (
     <div>
@@ -371,8 +353,12 @@ function CardsView({
         })}
         {stars.size > 0 && (
           <button
-            onClick={() => setFilter("all")}
-            className="meta ml-auto shrink-0 flex items-center gap-1 px-4 py-2.5 text-primary"
+            onClick={() => setFilter(filter === "starred" ? "all" : "starred")}
+            aria-pressed={filter === "starred"}
+            className={cn(
+              "meta ml-auto flex shrink-0 items-center gap-1 px-4 py-2.5",
+              filter === "starred" ? "bg-foreground text-background" : "text-[hsl(var(--primary-dark))] hover:bg-muted/40 dark:text-primary",
+            )}
           >
             <Star className="h-3 w-3" fill="currentColor" />
             {stars.size} starred
@@ -409,41 +395,9 @@ type View = "outline" | "cards";
 
 export function IdeasTab({ analysis, cacheKey, onReanalyze }: Props) {
   const [view, setView] = useState<View>("outline");
-  const [stars, setStars] = useState<Set<string>>(new Set());
-  const [notes, setNotes] = useState<Record<string, string>>({});
-  const key = cacheKey ?? analysis.title;
-
-  // Load from localStorage on mount / book change
-  useEffect(() => {
-    const stored = loadStored(key);
-    setStars(new Set(stored.stars));
-    setNotes(stored.notes);
-  }, [key]);
-
-  const toggleStar = useCallback(
-    (id: string) => {
-      setStars((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        saveStored(key, { stars: Array.from(next), notes });
-        return next;
-      });
-    },
-    [key, notes],
-  );
-
-  const handleNoteChange = useCallback(
-    (id: string, note: string) => {
-      setNotes((prev) => {
-        const next = { ...prev, [id]: note };
-        if (!note) delete next[id];
-        saveStored(key, { stars: Array.from(stars), notes: next });
-        return next;
-      });
-    },
-    [key, stars],
-  );
+  const { marks, setNote, toggleStar } = useIdeaNotes(cacheKey ?? analysis.title, analysis.ideaCards);
+  const stars = useMemo(() => new Set(Object.values(marks).filter((m) => m.starred).map((m) => m.ideaId)), [marks]);
+  const notes = useMemo(() => Object.fromEntries(Object.values(marks).map((m) => [m.ideaId, m.note])), [marks]);
 
   const cards = analysis.ideaCards ?? [];
   const ideaById = new Map(cards.map((c) => [c.id, c]));
@@ -520,7 +474,7 @@ export function IdeasTab({ analysis, cacheKey, onReanalyze }: Props) {
               stars={stars}
               notes={notes}
               onStar={toggleStar}
-              onNoteChange={handleNoteChange}
+              onNoteChange={setNote}
             />
           )}
         </motion.div>

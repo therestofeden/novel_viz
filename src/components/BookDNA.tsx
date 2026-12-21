@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Check, ChevronDown, Loader2, Pin, X } from "lucide-react";
@@ -97,6 +98,8 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
   const saveTimer = useRef<number | null>(null);
   // The take already stored for this book, so opening a page never saves.
   const savedRef = useRef<{ key: string | null | undefined; sig: string }>({ key: null, sig: "{}" });
+  const takeRef = useRef(perturbations);
+  takeRef.current = perturbations;
   // The take as it came from the server, to tell it from one the reader just made.
   const loadedTakeRef = useRef<Partial<Record<DnaAxisId, number>> | null>(null);
 
@@ -133,7 +136,6 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
   const [dynamicRec, setDynamicRec] = useState<Recommendation | null>(null);
   const [recLoading, setRecLoading] = useState(false);
   const [recSource, setRecSource] = useState<"personal" | "consensus" | null>(null);
-  const recTimer = useRef<number | null>(null);
 
   // Wisdom-of-the-crowds: the book's crowd-consensus DNA (Bayesian blend of
   // Gemini's original + up to the last 100 readers' saved overrides), plus a
@@ -241,6 +243,7 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
   const fetchDynamicRec = useCallback(async (cachedOnly = false) => {
     if (!cachedOnly) track("recommendation_clicked", { surface: "book_dna" });
     setRecLoading(true);
+    const askedFor = takeRef.current;
     try {
       // Retrieve user's BYOK key from auth metadata (same pattern as AntiShelf/Index).
       const { data: { session } } = await supabase.auth.getSession();
@@ -259,25 +262,34 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
         },
         signal: AbortSignal.timeout(RECOMMEND_TIMEOUT_MS),
       });
+      if (takeRef.current !== askedFor) return; // moved again while waiting
+      if (!cachedOnly && !res.data?.recommendation) {
+        toast.error("Couldn't find a book for your version just now. Please try again.");
+      }
       if (!res.error && res.data?.recommendation) {
         setDynamicRec(res.data.recommendation as Recommendation);
         setRecSource("personal");
       }
     } catch (e) {
       console.error("recommend-by-dna error", e);
+      if (!cachedOnly) toast.error("Couldn't find a book for your version just now. Please try again.");
     } finally {
       setRecLoading(false);
     }
   }, [analysis, effectiveAxes, cacheKey]);
 
-  // Debounced recommendation refresh whenever DNA sliders change.
-  // Works for all users (logged-in or not) as long as the server has a Gemini key.
+  // 2026-12-21 (Stefano: AI only on a tap): moving a quality re-ranks the
+  // measured neighbours at once, for free. A new pick from the AI waits for
+  // "Suggest a book for my version".
   useEffect(() => {
     if (Object.keys(perturbations).length === 0) return;
-    if (recTimer.current) window.clearTimeout(recTimer.current);
-    const justLoaded = perturbations === loadedTakeRef.current;
-    recTimer.current = window.setTimeout(() => { fetchDynamicRec(justLoaded); }, 1000);
-    return () => { if (recTimer.current) window.clearTimeout(recTimer.current); };
+    if (perturbations === loadedTakeRef.current) {
+      fetchDynamicRec(true); // a saved take reads its stored answer, if there is one
+      return;
+    }
+    // An earlier answer was for a different version of the book.
+    setDynamicRec(null);
+    setRecSource(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [perturbations]);
 
@@ -755,7 +767,7 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
             <ul className="border-t border-foreground/15">{AXIS_IDS.map((id) => renderAxisRow(id))}</ul>
 
             {(totalDrift > 0 || saveState !== "idle") && (
-              <div className="mt-4 flex items-center justify-between gap-3 text-sm text-muted-foreground">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
                 <span className="flex items-center gap-3">
                   {totalDrift > 0 && (
                     <span>
@@ -774,13 +786,32 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
                   )}
                 </span>
                 {totalDrift > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => { setPerturbations({}); setDynamicRec(null); setRecSource(null); }}
-                    className="border border-foreground px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider text-foreground hover:bg-foreground/5"
-                  >
-                    Reset
-                  </button>
+                  <span className="flex flex-wrap items-center gap-2">
+                    {recSource !== "personal" && (
+                      <button
+                        type="button"
+                        onClick={() => fetchDynamicRec()}
+                        disabled={recLoading}
+                        className="inline-flex h-11 items-center gap-2 bg-foreground px-4 text-[14px] font-medium text-background hover:bg-foreground/90 disabled:opacity-60"
+                      >
+                        {recLoading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                        {recLoading ? "Finding a book" : "Suggest a book for my version"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { setPerturbations({}); setDynamicRec(null); setRecSource(null); }}
+                      className="inline-flex h-11 items-center border border-foreground px-4 text-[14px] font-medium text-foreground hover:bg-foreground/5"
+                    >
+                      Reset
+                    </button>
+                  </span>
+                )}
+                {totalDrift > 0 && recSource === "personal" && dynamicRec?.title && (
+                  <p className="basis-full text-[15px] text-foreground" role="status">
+                    For your version: <span className="font-serif italic">{dynamicRec.title}</span>
+                    {dynamicRec.author ? ` by ${dynamicRec.author}` : ""}. It is first under &ldquo;If you loved this shape&rdquo;.
+                  </p>
                 )}
               </div>
             )}

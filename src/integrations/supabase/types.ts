@@ -359,6 +359,39 @@ export type Database = {
         }
         Relationships: []
       }
+      idea_notes: {
+        Row: {
+          cache_key: string
+          claim: string
+          created_at: string
+          idea_id: string
+          note: string
+          starred: boolean
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          cache_key: string
+          claim?: string
+          created_at?: string
+          idea_id: string
+          note?: string
+          starred?: boolean
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          cache_key?: string
+          claim?: string
+          created_at?: string
+          idea_id?: string
+          note?: string
+          starred?: boolean
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       pinned_characters: {
         Row: {
           cache_key: string
