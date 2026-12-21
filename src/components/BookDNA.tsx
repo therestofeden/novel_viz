@@ -95,6 +95,8 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
   const [hydrated, setHydrated] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const saveTimer = useRef<number | null>(null);
+  // The take already stored for this book, so opening a page never saves.
+  const savedRef = useRef<{ key: string | null | undefined; sig: string }>({ key: null, sig: "{}" });
 
   // Does Gemini's pick actually exist in NovelViz? An audit on 2026-09-07
   // found only 26% of stored recommendations name a book with a page, which
@@ -113,7 +115,6 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
   const [mapState, setMapState] = useState<"idle" | "mapping" | "failed">("idle");
   const [mapNonce, setMapNonce] = useState(0);
   const mappedSlugRef = useRef<string | null>(null);
-  const pickPlateRef = useRef<HTMLDivElement | null>(null);
 
   // 2026-11-18 (Paper & ink redesign): the strand is one tap away instead of
   // always open. The glyph above the fold is the at-a-glance read; this is
@@ -311,31 +312,23 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
     mappedSlugRef.current = null;
   }, [activeRecForPage?.title]);
 
-  // Map an unmapped pick once its poster is actually on screen, so a reader
-  // who never scrolls this far costs nothing.
-  useEffect(() => {
+  // Map an unmapped pick in place when the reader taps it (2026-12-21; it used
+  // to start by itself once the poster was on screen).
+  const pickTitleRef = useRef<string | undefined>(undefined);
+  pickTitleRef.current = activeRecForPage?.title;
+  const mapPick = () => {
     const t = activeRecForPage?.title;
-    const el = pickPlateRef.current;
-    if (!t || !el || !kindredChecked || kindredSlug || mapState !== "idle" || discoveryBlocked) return;
-    if (isHiddenPick(activeRecForPage)) return;
-    if (typeof IntersectionObserver === "undefined") return;
-    const author = activeRecForPage?.author;
-    const io = new IntersectionObserver((entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return;
-      io.disconnect();
-      setMapState("mapping");
-      mapBookInBackground(t, author).then((slug) => {
-        // null: it failed. "": cached, but without a page to link to.
-        if (!slug) { setMapState("failed"); return; }
-        mappedSlugRef.current = slug || null;
-        setMapState("idle");
-        setMapNonce((n) => n + 1);
-      });
-    }, { rootMargin: "200px" });
-    io.observe(el);
-    return () => io.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRecForPage?.title, kindredChecked, kindredSlug, mapState, discoveryBlocked]);
+    if (!t || mapState !== "idle") return;
+    setMapState("mapping");
+    mapBookInBackground(t, activeRecForPage?.author).then((slug) => {
+      if (pickTitleRef.current !== t) return; // the reader has a new pick by now
+      // null: it failed. "": cached, but without a page to link to.
+      if (!slug) { setMapState("failed"); return; }
+      mappedSlugRef.current = slug;
+      setMapState("idle");
+      setMapNonce((n) => n + 1);
+    });
+  };
 
   // 2026-09-20: dropped the "defining axes render bigger" idea — Stefano's
   // feedback was that two bar sizes made a reader decode a hierarchy before
@@ -366,11 +359,28 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
     [perturbations, AXIS_IDS],
   );
 
+  // A take as it is stored: the reader's score for each axis they moved.
+  const overridesFrom = useCallback(
+    (take: Partial<Record<DnaAxisId, number>>) => {
+      const out: Record<string, number> = {};
+      for (const id of AXIS_IDS) {
+        const delta = take[id] ?? 0;
+        if (Math.abs(delta) > 0.001) {
+          const base = axesById.get(id)?.score ?? 50;
+          out[id] = Math.round(Math.max(0, Math.min(100, base + delta)) * 100) / 100;
+        }
+      }
+      return out;
+    },
+    [AXIS_IDS, axesById],
+  );
+
   // Hydrate user overrides
   useEffect(() => {
     let cancelled = false;
     setHydrated(false);
     setPerturbations({});
+    savedRef.current = { key: cacheKey, sig: "{}" };
     if (!user || !cacheKey) {
       setHydrated(true);
       return;
@@ -393,6 +403,7 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
             if (Math.abs(delta) > 0.001) next[id] = delta;
           }
         }
+        savedRef.current = { key: cacheKey, sig: JSON.stringify(overridesFrom(next)) };
         setPerturbations(next);
       }
       setHydrated(true);
@@ -400,22 +411,20 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
     return () => {
       cancelled = true;
     };
-  }, [user, cacheKey, axesById]);
+  }, [user, cacheKey, axesById, overridesFrom, AXIS_IDS]);
 
   // Debounced autosave
   useEffect(() => {
     if (!hydrated || !user || !cacheKey) return;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    // 2026-12-21: only a changed take is saved. This ran on every open, storing
+    // an empty take (123 of 128 rows) and calling dna-consensus, which asks
+    // Gemini for a recommendation the first time it sees a book.
+    const axis_overrides = overridesFrom(perturbations);
+    const sig = JSON.stringify(axis_overrides);
+    if (savedRef.current.key === cacheKey && savedRef.current.sig === sig) return;
     saveTimer.current = window.setTimeout(async () => {
       setSaveState("saving");
-      const axis_overrides: Record<string, number> = {};
-      for (const id of AXIS_IDS) {
-        const delta = perturbations[id] ?? 0;
-        if (Math.abs(delta) > 0.001) {
-          const base = axesById.get(id)?.score ?? 50;
-          axis_overrides[id] = Math.round(Math.max(0, Math.min(100, base + delta)) * 100) / 100;
-        }
-      }
       const { error } = await supabase
         .from("book_overrides")
         .upsert(
@@ -423,6 +432,7 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
           { onConflict: "user_id,cache_key" },
         );
       if (!error) {
+        if (savedRef.current.key === cacheKey) savedRef.current = { key: cacheKey, sig };
         setSaveState("saved");
         window.setTimeout(() => setSaveState("idle"), 1500);
 
@@ -462,7 +472,7 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
     return () => {
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
     };
-  }, [perturbations, hydrated, user, cacheKey, axesById]);
+  }, [perturbations, hydrated, user, cacheKey, overridesFrom]);
 
   // 2026-11-18 (Paper & ink): one quiet row per measurement, in the book's
   // own ink: a thin rule, a round marker you can drag, the score as a serif
@@ -622,6 +632,14 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
     <BookPoster
       key="pick"
       to={pickTo}
+      onClick={(e) => {
+        // Mapped, still checking, or failed once: follow the link. A modified
+        // click (new tab) is always the link too.
+        if (kindredSlug || !kindredChecked || recLoading || discoveryBlocked || mapState === "failed") return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        mapPick();
+      }}
       title={activeRec.title}
       author={activeRec.author}
       plate={
@@ -639,7 +657,7 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
           // The pick isn't in NovelViz yet, so there is no DNA to draw. Show
           // an empty, dashed ring of the twelve axes (honest: unmeasured)
           // in the same frame as its neighbours, with the way to map it.
-          <div ref={pickPlateRef} className="flex h-full w-full flex-col justify-between bg-secondary p-[9%] text-foreground">
+          <div className="flex h-full w-full flex-col justify-between bg-secondary p-[9%] text-foreground">
             <span className="font-mono text-[11px] leading-none tracking-tight">{pickLabel}</span>
             <span className="relative flex flex-1 items-center justify-center py-[6%]">
               <svg viewBox={`0 0 ${GLYPH_BOX} ${GLYPH_BOX}`} className="h-auto w-[72%]" aria-hidden="true">
@@ -659,7 +677,7 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
                   <>
                     <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden="true" />
                     <span className="bg-secondary px-2 text-xs text-muted-foreground" role="status">
-                      Mapping its shape&hellip;
+                      Mapping its shape, about a minute&hellip;
                     </span>
                   </>
                 ) : (

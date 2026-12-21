@@ -103,4 +103,10 @@ describe("<HomeLibrary>", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/\.$/);
     expect(screen.getByRole("heading", { level: 1 }).textContent).not.toContain(",");
   });
+
+  it("leaves takeaways out while that feature is closed", () => {
+    view({ notesCount: null });
+    expect(screen.queryByText("takeaways to finish")).toBeNull();
+    expect(screen.getByText("reading now")).toBeTruthy();
+  });
 });

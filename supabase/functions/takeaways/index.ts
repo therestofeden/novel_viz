@@ -4,6 +4,7 @@ import { buildCorsHeaders } from "../_shared/cors.ts";
 import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
+import { betaHidden, betaHiddenResponse } from "../_shared/beta-features.ts";
 
 // questions/answers arrays cap at 20 items * (2000/4000 chars) — ~120KB max
 // legitimately; rounded up for JSON overhead.
@@ -373,6 +374,9 @@ Deno.serve(async (req) => {
       status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
+
+  const hidden = await betaHidden(supabase, "takeaways", user.id);
+  if (hidden !== false) return betaHiddenResponse(hidden, corsHeaders);
 
   // ── Rate limit: 20 server-key calls / hour / IP ────────────────────────────
   // Skipped when the user supplies their own Gemini key (BYOK) — they pay for

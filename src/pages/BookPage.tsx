@@ -59,6 +59,7 @@ import { fetchCoverUrl } from "@/lib/covers";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { useBetaFeature } from "@/hooks/useMembership";
 
 
 type LoadState = "loading" | "found" | "not-found";
@@ -101,6 +102,7 @@ const BookPage = () => {
   const [ratingStats, setRatingStats] = useState<{ counts: number[]; total: number; avg: number | null } | null>(null);
 
   // View / spoiler state (mirrors Index)
+  const showTakeaways = useBetaFeature("takeaways");
   const [view, setView] = useState<"timeline" | "network" | "dna" | "concepts" | "ideas" | "chapters" | "takeaways">("network");
   const [readingStatus, setReadingStatus] = useState<ReadingStatus | null>(null);
   // 2026-12-21: held back by default (it opened with every spoiler showing).
@@ -336,7 +338,9 @@ const BookPage = () => {
               Inside the book
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              {isFiction(analysis) ? "Who is who, what happens when, and what to take away." : "The ideas, chapter by chapter, and what to take away."}
+              {isFiction(analysis)
+                ? showTakeaways ? "Who is who, what happens when, and what to take away." : "Who is who, and what happens when."
+                : showTakeaways ? "The ideas, chapter by chapter, and what to take away." : "The ideas, chapter by chapter."}
             </p>
           </div>
 
@@ -349,7 +353,7 @@ const BookPage = () => {
           <div className="min-w-0 flex-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <div className="flex w-max items-stretch border border-foreground">
               {isFiction(analysis) ? (
-                (["network", "timeline", "takeaways"] as const).map((v, i) => (
+                (["network", "timeline", "takeaways"] as const).filter((v) => v !== "takeaways" || showTakeaways).map((v, i) => (
                   <button
                     key={v}
                     onClick={() => setView(v)}
@@ -369,7 +373,7 @@ const BookPage = () => {
                   </button>
                 ))
               ) : (
-                (["ideas", "chapters", "takeaways"] as const).map((v, i) => (
+                (["ideas", "chapters", "takeaways"] as const).filter((v) => v !== "takeaways" || showTakeaways).map((v, i) => (
                   <button
                     key={v}
                     onClick={() => setView(v)}
@@ -458,7 +462,7 @@ const BookPage = () => {
             </Suspense>
           )}
           {/* Shared views */}
-          {view === "takeaways" && (
+          {view === "takeaways" && showTakeaways && (
             <Suspense fallback={<TabFallback />}>
               <TakeawaysTab analysis={analysis} cacheKey={cacheKey} />
             </Suspense>

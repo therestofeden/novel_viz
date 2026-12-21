@@ -4,6 +4,7 @@ import { buildCorsHeaders } from "../_shared/cors.ts";
 import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
+import { betaHidden, betaHiddenResponse } from "../_shared/beta-features.ts";
 import { DISCOVERY_GUARDRAIL_PROMPT, guardRecommendation } from "../_shared/guardrails.ts";
 
 // previousAnalysis alone is capped at 200KB (MAX_PREV_ANALYSIS_LEN below);
@@ -1334,6 +1335,9 @@ Deno.serve(async (req) => {
       );
       uid = (who?.user?.id as string | undefined) ?? null;
     }
+    const hidden = await betaHidden(supabase, "refine", uid);
+    if (hidden !== false) return betaHiddenResponse(hidden, corsHeaders);
+
     const verdict = await withTimeout(
       Promise.resolve(supabase.rpc("membership_allows", { p_user: uid })).then(
         ({ data, error }) => (error ? null : data === true),

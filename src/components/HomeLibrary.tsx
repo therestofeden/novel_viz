@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -77,7 +78,8 @@ export function HomeLibrary({
   continueBook: ContinueBookView | null;
   shelf: { total: number; reading: number; finished: number } | null;
   finishedThisYear: number | null;
-  notesCount: number;
+  /** unfinished takeaways; null while that feature is closed */
+  notesCount: number | null;
   recommendation: { title: string; author: string; why: string } | null;
   books: LibraryBook[];
   onOpen: (b: OpenBook) => void;
@@ -167,10 +169,10 @@ export function HomeLibrary({
             </Link>
           )}
 
-          <div className="grid grid-cols-3 border-y border-foreground">
+          <div className={cn("grid border-y border-foreground", notesCount === null ? "grid-cols-2" : "grid-cols-3")}>
             <Stat value={finishedThisYear ?? "—"} label="finished this year" />
             <Stat value={shelf ? shelf.reading : "—"} label="reading now" to="/shelf" />
-            <Stat value={notesCount >= 3 ? "3+" : notesCount} label="takeaways to finish" />
+            {notesCount !== null && <Stat value={notesCount >= 3 ? "3+" : notesCount} label="takeaways to finish" />}
           </div>
 
           {recommendation && (

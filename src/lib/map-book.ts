@@ -2,15 +2,18 @@ import { functionUrl } from "@/lib/functions-url";
 import { supabase } from "@/integrations/supabase/client";
 
 /**
- * Map a book in the background (2026-11-18).
+ * Map a book without leaving the page (2026-11-18).
  *
  * Most AI picks ("Our pick" in "If you loved this shape") name a book that
  * has no NovelViz map yet: 149 of 184 book pages on 2026-11-18. Their poster
  * was an empty dashed shape with a "Map this book" link that sent the reader
- * away to the home page. Now, when that poster scrolls into view, the book is
- * mapped right there: analyze-novel in prefetch mode (cached forever, so each
- * pick is mapped once for everyone, rate-limited per visitor) and the poster
- * fills in with its real shape when it lands.
+ * away to the home page. Now the book is mapped right there (cached forever, so
+ * each pick is mapped once for everyone) and the poster fills in with its real
+ * shape when it lands.
+ *
+ * 2026-12-21: only on a tap. It used to start when the poster scrolled into
+ * view, a paid generation nobody had asked for. A tap is a reader's own
+ * request, so it no longer goes out as a prefetch.
  *
  * Resolves to the new page's slug once the analysis is cached ("" when it
  * was cached but has no page), or null on any failure. One attempt per title
@@ -36,7 +39,7 @@ export function mapBookInBackground(title: string, author?: string | null): Prom
           "Content-Type": "application/json",
           Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
         },
-        body: JSON.stringify({ title: query, prefetch: true, ...(geminiKey ? { gemini_key: geminiKey } : {}) }),
+        body: JSON.stringify({ title: query, ...(geminiKey ? { gemini_key: geminiKey } : {}) }),
         signal: AbortSignal.timeout(MAP_TIMEOUT_MS),
       });
       if (!res.ok || !res.body) return null;

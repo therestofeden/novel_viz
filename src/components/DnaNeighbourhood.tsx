@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 
@@ -284,6 +284,7 @@ export function BookPoster({
   plate,
   caption,
   footer,
+  onClick,
 }: {
   to: string;
   title: string;
@@ -291,6 +292,8 @@ export function BookPoster({
   plate: ReactNode;
   caption?: ReactNode;
   footer?: ReactNode;
+  /** may preventDefault() to act in place instead of following the link */
+  onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   return (
     // `relative`: the sr-only title below is absolutely positioned; without a
@@ -300,6 +303,7 @@ export function BookPoster({
     <li className="relative flex w-[148px] shrink-0 snap-start flex-col gap-2 md:w-auto">
       <Link
         to={to}
+        onClick={onClick}
         className="group flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <div className="aspect-[2/3] w-full overflow-hidden border border-foreground transition-transform duration-200 group-hover:-translate-y-0.5">

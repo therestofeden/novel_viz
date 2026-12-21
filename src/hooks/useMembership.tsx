@@ -26,7 +26,11 @@ export type MembershipState = {
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
   hasBilling: boolean;
+  /** Features closed during the beta (app_settings.beta_hidden_features); null until known. */
+  hiddenFeatures: string[] | null;
 };
+
+export type BetaFeature = "takeaways" | "refine";
 
 type Ctx = MembershipState & {
   refresh: () => Promise<MembershipState>;
@@ -45,6 +49,7 @@ const EMPTY: MembershipState = {
   currentPeriodEnd: null,
   cancelAtPeriodEnd: false,
   hasBilling: false,
+  hiddenFeatures: null,
 };
 
 const MembershipCtx = createContext<Ctx>({
@@ -104,6 +109,7 @@ export const MembershipProvider = ({ children }: { children: ReactNode }) => {
       currentPeriodEnd: (d.current_period_end as string) ?? null,
       cancelAtPeriodEnd: d.cancel_at_period_end === true,
       hasBilling: d.has_billing === true,
+      hiddenFeatures: Array.isArray(d.hidden_features) ? (d.hidden_features as string[]) : [],
     };
     setState(next);
     return next;
@@ -204,3 +210,12 @@ export const MembershipProvider = ({ children }: { children: ReactNode }) => {
 };
 
 export const useMembership = () => useContext(MembershipCtx);
+
+/**
+ * Is this feature open to this reader? Closed until the answer is in, so a
+ * hidden feature never flashes up. The edge functions refuse it as well.
+ */
+export const useBetaFeature = (feature: BetaFeature): boolean => {
+  const { hiddenFeatures } = useMembership();
+  return hiddenFeatures !== null && !hiddenFeatures.includes(feature);
+};

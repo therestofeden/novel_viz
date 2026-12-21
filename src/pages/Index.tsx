@@ -64,7 +64,7 @@ const TabFallback = () => (
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { RefinementPrompts } from "@/components/RefinementPrompts";
 import { ReaderNotes } from "@/components/ReaderNotes";
-import { useMembership } from "@/hooks/useMembership";
+import { useBetaFeature, useMembership } from "@/hooks/useMembership";
 import { BookHero } from "@/components/BookHero";
 import { DnaTraits } from "@/components/DnaTraits";
 import { GlyphWall } from "@/components/GlyphWall";
@@ -819,6 +819,8 @@ const Index = () => {
   // guests and non-members once membership has loaded and the paywall switch
   // is on; analyze-novel enforces the same rule server-side.
   const membership = useMembership();
+  const showTakeaways = useBetaFeature("takeaways");
+  const showRefine = useBetaFeature("refine");
   const refineLocked = !membership.loading && membership.paywall && (!user || !membership.isMember);
   const [geminiDialogOpen, setGeminiDialogOpen] = useState(false);
 
@@ -1728,7 +1730,7 @@ const Index = () => {
                 continueBook={continueBook}
                 shelf={shelfCounts}
                 finishedThisYear={libraryProfile ? libraryProfile.finishedThisYear : null}
-                notesCount={notesWaiting.length}
+                notesCount={showTakeaways ? notesWaiting.length : null}
                 recommendation={homeRecommendation}
                 books={libraryProfile?.books ?? []}
                 onOpen={openBookInline}
@@ -1897,7 +1899,7 @@ const Index = () => {
               <div className="min-w-0 flex-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <div className="flex w-max items-stretch border border-foreground">
                 {isFiction(analysis) ? (
-                  (["network", "timeline", "takeaways"] as const).map((v, i) => (
+                  (["network", "timeline", "takeaways"] as const).filter((v) => v !== "takeaways" || showTakeaways).map((v, i) => (
                     <button
                       key={v}
                       onClick={() => setView(v)}
@@ -1917,7 +1919,7 @@ const Index = () => {
                     </button>
                   ))
                 ) : (
-                  (["ideas", "chapters", "takeaways"] as const).map((v, i) => (
+                  (["ideas", "chapters", "takeaways"] as const).filter((v) => v !== "takeaways" || showTakeaways).map((v, i) => (
                     <button
                       key={v}
                       onClick={() => setView(v)}
@@ -2015,7 +2017,7 @@ const Index = () => {
                   </Suspense>
                 )}
                 {/* ── Shared views ── */}
-                {view === "takeaways" && (
+                {view === "takeaways" && showTakeaways && (
                   <Suspense fallback={<TabFallback />}>
                     <TakeawaysTab analysis={analysis} cacheKey={cacheKey} />
                   </Suspense>
@@ -2023,7 +2025,7 @@ const Index = () => {
               </ErrorBoundary>
             </section>
 
-            {isFiction(analysis) && view !== "takeaways" && (
+            {isFiction(analysis) && view !== "takeaways" && showRefine && (
               <section className="ink-border-b px-4 py-6 md:px-8">
                 <RefinementPrompts onPick={handleRefine} disabled={refining} locked={refineLocked} />
               </section>
