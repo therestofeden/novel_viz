@@ -3,6 +3,14 @@
 // and asks Gemini for either "similar" or "stretch/contrast" picks.
 // Result is cached per (user_id, shelf_signature, mode) and frozen
 // until the user explicitly regenerates.
+//
+// 2026-12-21 (Stefano: it must not update every time, that gets too
+// expensive): Gemini now runs ONLY for force=true, i.e. when the reader taps
+// the button. Opening the page returns the last saved picks for that tab,
+// with stale=true if the shelf or the reader's signals changed since, or
+// payload=null if there are none yet. It used to look up the exact shelf
+// signature, so adding one book, tuning one axis or one thumbs-up meant a new
+// paid generation on the next visit, per tab.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { geminiFetchWithFallback, MODEL, GEMINI_FAILURE_REASON_HEADER, describeGeminiFailure } from "../_shared/gemini.ts";
@@ -11,12 +19,15 @@ import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
 import { DISCOVERY_GUARDRAIL_PROMPT, filterBlocked } from "../_shared/guardrails.ts";
+import { withoutShelved } from "../_shared/saved-picks.ts";
 
 // liked/disliked (100*300) + blocked_authors (100*200) + blocked_tags
 // (100*100) legitimately tops out ~90KB; rounded up for JSON overhead.
 const MAX_BODY_BYTES = 150_000;
 
 const ROUTE = "recommend-anti-shelf";
+// New picks a reader can ask for per day on the shared key (both tabs together).
+const DAILY_LIMIT = 4;
 
 // ---------- DB call timeout ----------
 // This function makes six direct Supabase reads (shelf_books, feedback,
@@ -298,18 +309,26 @@ Deno.serve(async (req) => {
       [...blockedTags, overridesDigest],
     );
 
-    // Cache lookup
+    // Opening the page: the latest saved picks, whatever the shelf looks like
+    // now. Every path out of this block returns, so it can never reach Gemini.
     if (!force) {
-      const { data: cached } = await withTimeout(
+      const savedRes = await withTimeoutOrSentinel(
         admin
           .from("shelf_recommendations")
-          .select("id, recommendations, source_titles, created_at, model")
+          .select("id, recommendations, source_titles, created_at, shelf_signature")
           .eq("user_id", userId)
-          .eq("shelf_signature", signature)
           .eq("mode", mode)
+          .order("created_at", { ascending: false })
+          .limit(1)
           .maybeSingle(),
-        { data: null, error: null } as any,
       );
+      if (savedRes === DB_TIMED_OUT || (savedRes as any).error) {
+        // Not "no picks yet": that would invite the reader to pay for new ones.
+        return new Response(JSON.stringify({ error: "Couldn't load your picks. Please try again." }), {
+          status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const cached = (savedRes as { data: any }).data;
 
       if (cached) {
         // bump last_accessed_at, fire-and-forget
@@ -321,14 +340,19 @@ Deno.serve(async (req) => {
         return new Response(
           JSON.stringify({
             cached: true,
+            stale: cached.shelf_signature !== signature,
             mode,
-            payload: cached.recommendations,
+            payload: withoutShelved(cached.recommendations, shelfBooks),
             source_titles: cached.source_titles,
             generated_at: cached.created_at,
           }),
           { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
         );
       }
+      return new Response(
+        JSON.stringify({ cached: false, mode, payload: null, generated_at: null }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
     }
 
     // ---------- Dedup: coalesce concurrent requests for the same (user, shelf, mode) ----------
@@ -381,8 +405,8 @@ Deno.serve(async (req) => {
 
     try {
 
-    // Rate limit: 20 generations / hour / IP, AND 20/hour per authenticated
-    // user ID. IP-only limiting lets a signed-in user bypass the cap by
+    // Rate limit: 20 generations / hour / IP, AND 20/hour plus DAILY_LIMIT per
+    // day per authenticated user ID. IP-only limiting lets a signed-in user bypass the cap by
     // cycling IPs/VPNs while staying logged into the same account. hashIp()
     // is a generic salted-SHA256 helper (name predates this use) — reused
     // here to hash the user's UUID into its own counter bucket under a
@@ -399,14 +423,23 @@ Deno.serve(async (req) => {
         })),
         raceRateLimitHit(admin.rpc("rate_limit_hit", {
           p_ip_hash: userIdHash, p_route: `${ROUTE}:user`, p_is_prefetch: false, p_hour_limit: 20,
+          // A reader on their own key spends their own quota.
+          ...(isServerKey ? { p_day_limit: DAILY_LIMIT } : {}),
         })),
       ]);
       if ((ipHit && !ipHit.allowed) || (userHit && !userHit.allowed)) {
         return new Response(
-          JSON.stringify({ error: "Too many regenerations. Try again in an hour." }),
+          JSON.stringify({
+            error: userHit?.reason === "day"
+              ? "That's all the new picks for today. You can ask again tomorrow."
+              : "That's a lot of new picks in an hour. Please try again a little later.",
+          }),
           {
             status: 429,
-            headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": "3600" },
+            headers: {
+              ...corsHeaders, "Content-Type": "application/json",
+              "Retry-After": userHit?.reason === "day" ? "86400" : "3600",
+            },
           },
         );
       }

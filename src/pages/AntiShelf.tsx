@@ -45,7 +45,10 @@ type LoadState = {
   loading: boolean;
   payload: Payload | null;
   generated_at: string | null;
-  cached: boolean;
+  /** the shelf or the reader's signals changed after these picks were made */
+  stale: boolean;
+  /** saved picks have been asked for (free); null payload after this = none yet */
+  checked: boolean;
   error: string | null;
 };
 
@@ -53,7 +56,8 @@ const initial: LoadState = {
   loading: false,
   payload: null,
   generated_at: null,
-  cached: false,
+  stale: false,
+  checked: false,
   error: null,
 };
 
@@ -72,6 +76,9 @@ const AntiShelf = () => {
   // Persistent blocks: authors and tags the user never wants to see again.
   const [blockedAuthors, setBlockedAuthors] = useState<Set<string>>(new Set());
   const [blockedTags, setBlockedTags] = useState<Set<string>>(new Set());
+  // Saved picks are compared with these signals, so wait for them: loading
+  // first made unchanged picks look out of date.
+  const [signalsReady, setSignalsReady] = useState(false);
 
   useEffect(() => {
     if (!authLoading && !session) navigate("/auth?next=/anti-shelf", { replace: true });
@@ -108,7 +115,9 @@ const AntiShelf = () => {
       }
       setBlockedAuthors(a);
       setBlockedTags(t);
-    })();
+    })()
+      .catch(() => { /* the picks still load; they may just say the shelf changed */ })
+      .finally(() => { if (!cancelled) setSignalsReady(true); });
     return () => { cancelled = true; };
   }, [session]);
 
@@ -165,6 +174,8 @@ const AntiShelf = () => {
       .eq("value", value);
   };
 
+  // force=false reads the saved picks and never costs anything; force=true is
+  // the only thing that calls the AI, and only a tap sends it.
   const fetchMode = async (m: Mode, force = false) => {
     setByMode((s) => ({ ...s, [m]: { ...s[m], loading: true, error: null } }));
     try {
@@ -220,27 +231,27 @@ const AntiShelf = () => {
           loading: false,
           payload: data?.payload ?? null,
           generated_at: data?.generated_at ?? null,
-          cached: !!data?.cached,
+          stale: !!data?.stale,
+          checked: true,
           error: null,
         },
       }));
     } catch (err: any) {
       setByMode((s) => ({
         ...s,
-        [m]: { ...s[m], loading: false, error: err.message || "Failed to load" },
+        // checked: a failed load must not repeat on every render
+        [m]: { ...s[m], loading: false, checked: true, error: err.message || "Failed to load" },
       }));
       toast.error(err.message || "Couldn't load recommendations");
     }
   };
 
-  // Auto-fetch the active tab on first view
+  // Show the saved picks for the open tab. Reading only: see fetchMode.
   useEffect(() => {
-    if (!session || shelfCount === null || shelfCount === 0) return;
-    if (!byMode[mode].payload && !byMode[mode].loading && !byMode[mode].error) {
-      fetchMode(mode);
-    }
+    if (!session || shelfCount === null || shelfCount === 0 || !signalsReady) return;
+    if (!byMode[mode].checked && !byMode[mode].loading) fetchMode(mode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, shelfCount, mode]);
+  }, [session, shelfCount, mode, signalsReady]);
 
   // Pre-warm buy-link resolution as soon as picks render so every click is instant.
   useEffect(() => {
@@ -355,23 +366,25 @@ const AntiShelf = () => {
 
           {/* Status row */}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-            <div className="meta text-muted-foreground">
-              {current.loading
-                ? "Generating…"
-                : current.payload
-                ? generatedLabel
-                  ? `Generated ${generatedLabel}${current.cached ? " · cached" : ""}`
-                  : "Ready"
-                : "Idle"}
+            <div className="text-[15px] text-muted-foreground" role="status">
+              {current.payload && generatedLabel
+                ? `Picked for you on ${generatedLabel}.${current.stale ? " Your shelf or likes have changed since then." : ""}`
+                : null}
+              {/* a failed refresh keeps the picks on screen, so say why here */}
+              {current.payload && current.error && (
+                <span className="mt-1 block text-foreground">{current.error}</span>
+              )}
             </div>
-            <button
-              onClick={() => fetchMode(mode, true)}
-              disabled={current.loading || shelfCount === 0}
-              className="meta inline-flex items-center gap-2 border border-foreground bg-card px-3 py-1.5 text-foreground hover:bg-foreground/10 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <RefreshCw className={cn("h-3 w-3", current.loading && "animate-spin")} />
-              Regenerate
-            </button>
+            {current.payload && (
+              <button
+                onClick={() => fetchMode(mode, true)}
+                disabled={current.loading || shelfCount === 0}
+                className="inline-flex h-11 items-center gap-2 border border-foreground bg-card px-4 text-[14px] font-medium text-foreground hover:bg-foreground/10 disabled:cursor-not-allowed disabled:opacity-50 md:h-9"
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", current.loading && "animate-spin")} />
+                {current.loading ? "Finding new picks" : current.stale ? "Update my picks" : "Find new picks"}
+              </button>
+            )}
           </div>
 
           {/* Body */}
@@ -397,10 +410,15 @@ const AntiShelf = () => {
                 </span>
               </div>
             </div>
-          ) : current.error ? (
+          ) : current.error && !current.payload ? (
             <div className="mt-10 ink-border bg-card p-8">
-              <div className="meta text-accent">Error</div>
-              <p className="mt-3 font-serif text-base italic">{current.error}</p>
+              <p className="font-serif text-lg">{current.error}</p>
+              <button
+                onClick={() => fetchMode(mode)}
+                className="mt-5 h-11 border border-foreground bg-card px-4 text-[14px] font-medium hover:bg-foreground/10"
+              >
+                Try again
+              </button>
             </div>
           ) : current.payload ? (
             <>
@@ -437,7 +455,7 @@ const AntiShelf = () => {
                     ))}
                   </div>
                   <div className="meta mt-2 text-muted-foreground">
-                    Hit <span className="text-foreground">Regenerate</span> to apply changes.
+                    Used the next time you ask for new picks.
                   </div>
                 </div>
               )}
@@ -449,7 +467,7 @@ const AntiShelf = () => {
                 {current.payload.recommendations.length} titles
                 <span className="text-foreground/30">·</span>
                 <span className="text-foreground/60">
-                  Your taste signal feeds the next regeneration
+                  Your likes shape the next picks
                 </span>
               </div>
 
@@ -545,6 +563,20 @@ const AntiShelf = () => {
                 })}
               </div>
             </>
+          ) : current.checked ? (
+            <div className="mt-10 ink-border bg-card p-8">
+              <p className="max-w-xl font-serif text-xl leading-snug">
+                {mode === "similar"
+                  ? "Books close to the ones on your shelf, each with a reason."
+                  : "Books unlike the ones on your shelf that you may still love, each with a reason."}
+              </p>
+              <button
+                onClick={() => fetchMode(mode, true)}
+                className="mt-6 inline-flex h-11 items-center gap-2 bg-foreground px-5 text-[15px] font-medium text-background hover:bg-foreground/90"
+              >
+                <Sparkles className="h-4 w-4" aria-hidden="true" /> Find my picks
+              </button>
+            </div>
           ) : null}
         </div>
       </main>
