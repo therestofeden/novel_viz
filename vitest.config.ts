@@ -9,6 +9,12 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
+    // The same on every machine, and an address that can't exist: a test that
+    // forgets to fake the backend fails instead of reaching the real one.
+    env: {
+      VITE_SUPABASE_URL: "https://tests.invalid",
+      VITE_SUPABASE_PUBLISHABLE_KEY: "tests",
+    },
   },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },
