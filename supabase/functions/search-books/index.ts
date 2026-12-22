@@ -968,18 +968,24 @@ Deno.serve(async (req) => {
     const RATE_LIMIT_RPC_TIMEOUT_MS = 800;
     let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
     // Promise.resolve()-wrapped — see 2026-09-19 note above cacheReadPromise.
+    // 2026-12-22 (daily_backend): rate_limit_hit — lock + count + record in one
+    // round trip, so a parallel burst can't all read the same count. It maps
+    // to the old count contract: a denial resolves to RATE_LIMIT (trips the
+    // `>= RATE_LIMIT` check below), an allow to the new hour count.
     const countPromise = Promise.resolve(
       adminClient
-        .rpc("count_recent_events", {
+        .rpc("rate_limit_hit", {
           p_ip_hash: ipHash,
           p_route: ROUTE,
-          p_window_seconds: 3600,
-          p_prefetch_only: false,
+          p_is_prefetch: false,
+          p_hour_limit: RATE_LIMIT,
         }),
     )
-      .then(({ data, error }: { data: number | null; error: unknown }) => {
+      .then(({ data, error }: { data: unknown; error: unknown }) => {
         if (error) throw error;
-        return data;
+        const d = data as { allowed?: boolean; hour?: number } | null;
+        if (!d || typeof d.allowed !== "boolean") throw new Error("bad rate_limit_hit payload");
+        return d.allowed ? (typeof d.hour === "number" ? Math.min(d.hour, RATE_LIMIT - 1) : 0) : RATE_LIMIT;
       })
       .finally(() => {
         if (rateLimitTimer) clearTimeout(rateLimitTimer);
@@ -998,10 +1004,6 @@ Deno.serve(async (req) => {
       }),
     ]);
 
-    // Promise.resolve()-wrapped — see 2026-09-19 note above cacheReadPromise.
-    Promise.resolve(
-      adminClient.from("rate_limit_events").insert({ ip_hash: ipHash, route: ROUTE, is_prefetch: false }),
-    ).then(() => {}).catch(() => {});
 
     const olT0 = performance.now();
     const baseUrl =

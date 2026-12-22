@@ -29,7 +29,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { buildCorsHeaders } from "../_shared/cors.ts";
-import { raceRateLimitCount } from "../_shared/rate-limit.ts";
+import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
 import { filterBlocked, matchesCorePattern } from "../_shared/guardrails.ts";
 
@@ -232,13 +232,11 @@ Deno.serve(async (req) => {
     const ip = getClientIp(req);
     const ipHash = await hashIp(ip);
     try {
-      const count = await raceRateLimitCount(supabase.rpc("count_recent_events", {
-        p_ip_hash: ipHash,
-        p_route: ROUTE,
-        p_window_seconds: 3600,
-        p_prefetch_only: false,
+      // 2026-12-22: atomic rate_limit_hit (records the scan in the same call).
+      const hit = await raceRateLimitHit(supabase.rpc("rate_limit_hit", {
+        p_ip_hash: ipHash, p_route: ROUTE, p_is_prefetch: false, p_hour_limit: RATE_LIMIT,
       }));
-      if (typeof count === "number" && count >= RATE_LIMIT) {
+      if (hit && !hit.allowed) {
         console.log(JSON.stringify({ fn: "popular-books", cache: "rate_limited" }));
         // Prefer serving a stale memo over a hard failure — this is a public
         // autocomplete index, not a security-sensitive endpoint, so staying
@@ -260,14 +258,6 @@ Deno.serve(async (req) => {
       }
     } catch { /* fail open — don't block legitimate traffic if the rate DB is unavailable */ }
 
-    // 2026-09-19 (daily backend audit): wrapped in Promise.resolve() before
-    // .then/.catch — the insert() builder is only a PromiseLike (implements
-    // `.then`, not a real Promise), so chaining `.catch()` straight off it
-    // is a `deno check` type error (harmless at runtime, but a real gap —
-    // see health/index.ts's 2026-09-19 header note for how this was found).
-    Promise.resolve(
-      supabase.from("rate_limit_events").insert({ ip_hash: ipHash, route: ROUTE, is_prefetch: false }),
-    ).then(() => {}).catch(() => {});
 
     // Pull analyzed books (strong signal) + cached search results + the two
     // curated coverage tables in parallel. canon_books/seed_book_list are

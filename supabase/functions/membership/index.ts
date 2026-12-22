@@ -21,7 +21,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import { buildCorsHeaders } from "../_shared/cors.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { ENTITLING_STATUSES, idempotencyKey, stripeRequest, StripeError } from "../_shared/stripe.ts";
-import { raceRateLimitCount } from "../_shared/rate-limit.ts";
+import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 
 const MAX_BODY_BYTES = 2_000;
 const DB_TIMEOUT_MS = 4000;
@@ -105,17 +105,19 @@ Deno.serve(async (req) => {
 
     // Per-reader throttle, keyed by a hash of the user id (fails open).
     const userKey = await idempotencyKey("user", user.id);
-    const recent = await raceRateLimitCount(admin.rpc("count_recent_events", {
-      p_ip_hash: userKey, p_route: ROUTE, p_window_seconds: 3600, p_prefetch_only: false,
+    // 2026-12-22 (daily_backend): atomic rate_limit_hit (lock + count + record
+    // in one round trip) instead of count-then-insert, which a parallel burst
+    // could race past
+    // (several Stripe checkout/portal sessions from one burst). Fails open (null) on RPC error/timeout, as before.
+    const hit = await raceRateLimitHit(admin.rpc("rate_limit_hit", {
+      p_ip_hash: userKey, p_route: ROUTE, p_is_prefetch: false, p_hour_limit: RATE_LIMIT_PER_HOUR,
     }));
-    if (typeof recent === "number" && recent >= RATE_LIMIT_PER_HOUR) {
+    if (hit && !hit.allowed) {
       console.log(JSON.stringify({ fn: "membership", stage: action, problem: "rate_limited" }));
       return new Response(JSON.stringify({ error: "Too many attempts. Please try again in a little while.", code: "rate_limited" }), {
         status: 429, headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": "600" },
       });
     }
-    Promise.resolve(admin.from("rate_limit_events").insert({ ip_hash: userKey, route: ROUTE, is_prefetch: false }))
-      .then(() => {}).catch(() => {});
 
     const { data: row, error: rowErr } = await withTimeout(
       admin.from("memberships").select("stripe_customer_id").eq("user_id", user.id).maybeSingle(),

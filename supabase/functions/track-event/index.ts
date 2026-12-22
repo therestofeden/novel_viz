@@ -1,6 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { buildCorsHeaders } from "../_shared/cors.ts";
-import { raceRateLimitCount } from "../_shared/rate-limit.ts";
+import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
 import { validateBatch } from "./sanitize.ts";
@@ -46,10 +46,13 @@ Deno.serve(async (req) => {
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const ipHash = await hashIp(getClientIp(req));
 
-    const count = await raceRateLimitCount(admin.rpc("count_recent_events", {
-      p_ip_hash: ipHash, p_route: ROUTE, p_window_seconds: 3600, p_prefetch_only: false,
+    // 2026-12-22 (daily_backend): atomic rate_limit_hit (lock + count + record
+    // in one round trip) instead of count-then-insert, which a parallel burst
+    // could race past. Fails open (null) on RPC error/timeout, as before.
+    const hit = await raceRateLimitHit(admin.rpc("rate_limit_hit", {
+      p_ip_hash: ipHash, p_route: ROUTE, p_is_prefetch: false, p_hour_limit: RATE_LIMIT,
     }));
-    if (typeof count === "number" && count >= RATE_LIMIT) {
+    if (hit && !hit.allowed) {
       return new Response(null, { status: 429, headers: { ...cors, "Retry-After": "600" } });
     }
 
@@ -73,10 +76,7 @@ Deno.serve(async (req) => {
       } catch { /* anon key or invalid token -> anonymous */ }
     }
 
-    await Promise.all([
-      withTimeout(admin.from("rate_limit_events").insert({ ip_hash: ipHash, route: ROUTE, is_prefetch: false }), TIMED_OUT),
-      withTimeout(admin.from("app_events").insert(events.map((e) => ({ ...e, user_id: userId }))), TIMED_OUT),
-    ]);
+    await withTimeout(admin.from("app_events").insert(events.map((e) => ({ ...e, user_id: userId }))), TIMED_OUT);
     return new Response(null, { status: 204, headers: cors });
   } catch (err) {
     console.error(JSON.stringify({ fn: ROUTE, error: String((err as Error)?.message ?? err).slice(0, 200) }));
