@@ -7,8 +7,10 @@ import {
   REL_DEFAULT_STRENGTH,
   ROLE_WEIGHT,
 } from "@/lib/novel-types";
+import { usePageNotes } from "@/components/notes/context";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { LABEL_OFFSET, frame, initials, nameLines, separate, spread, type LabelMetrics } from "@/lib/network-layout";
+import { inReadingOrder } from "@/lib/note-places";
 import { type MaskedRelationship, isAhead, maskRelationships, mayGiveAway, sceneLinks } from "@/lib/spoilers";
 import { cn } from "@/lib/utils";
 import { ZoomIn, ZoomOut, Maximize2, Play, Pause, X } from "lucide-react";
@@ -26,7 +28,7 @@ interface Props {
   highlightedCharacterIds?: string[];
   /** When an event is picked from inside the network panel, bubble up. */
   onSelectEventId?: (eventId: string) => void;
-  /** Deprecated — kept for backward compatibility, no longer used (pin feature removed). */
+  /** Deprecated: no longer used. */
   cacheKey?: string | null;
 }
 
@@ -1008,6 +1010,47 @@ function EventLinks({
   );
 }
 
+/** The reader's own words about someone come before the app's. */
+function NotesAbout({ name }: { name: string }) {
+  const page = usePageNotes();
+  const mine = page ? inReadingOrder(page.notes.filter((n) => n.about === name)) : [];
+  if (!page || mine.length === 0) return null;
+  return (
+    <ul className="mt-3 space-y-2">
+      {mine.map((n) => (
+        <li key={n.id}>
+          <button
+            type="button"
+            onClick={() => page.edit(n)}
+            disabled={page.locked}
+            className="flex w-full flex-col gap-1 bg-foreground/[0.07] p-3 text-left enabled:hover:bg-foreground/[0.12]"
+          >
+            <span className="text-[13px] font-semibold">
+              You{n.place === null ? "" : n.place >= 100 ? ", at the end" : `, at ${n.place}%`}
+            </span>
+            <span className="whitespace-pre-wrap break-words font-serif text-lg leading-snug">{n.text}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Not where the notes panel is already open beside the map: it writes about whoever is picked. */
+function WriteAbout({ name }: { name: string }) {
+  const page = usePageNotes();
+  if (!page || page.composerInView) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => page.write(name)}
+      className="mt-4 min-h-[44px] w-full border border-foreground px-3 py-2 text-[15px] font-medium hover:bg-foreground/10"
+    >
+      Add a note about {name}
+    </button>
+  );
+}
+
 function CharPanel({
   char,
   holdNote,
@@ -1044,11 +1087,13 @@ function CharPanel({
           )}
         </div>
         <div className="mt-1 text-sm text-muted-foreground">{ROLE_WORDS[char.role] ?? char.role}</div>
+        <NotesAbout name={char.name} />
         {char.description && (
           <p className={cn("mt-3 text-[15px] leading-relaxed", holdNote && "text-muted-foreground")}>
             {holdNote ? "This note gives something away. It opens once you've finished the book." : char.description}
           </p>
         )}
+        <WriteAbout name={char.name} />
       </div>
 
       <div className="space-y-6 overflow-y-auto p-5">

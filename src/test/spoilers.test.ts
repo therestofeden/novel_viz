@@ -28,7 +28,7 @@ describe("reading view", () => {
 
   it("remembers the choice per book", () => {
     saveView("emma", { showAll: false, progress: 60 }, false);
-    expect(loadView("emma", false)).toEqual({ showAll: false, progress: 60 });
+    expect(loadView("emma", false)).toEqual({ showAll: false, progress: 60, placed: true });
     expect(loadView("persuasion", false)).toBeNull();
   });
 
@@ -36,7 +36,14 @@ describe("reading view", () => {
     saveView("emma", { showAll: false, progress: 60 }, false);
     expect(loadView("emma", true)).toBeNull();
     saveView("emma", { showAll: false, progress: 30 }, true);
-    expect(loadView("emma", true)).toEqual({ showAll: false, progress: 30 });
+    expect(loadView("emma", true)).toEqual({ showAll: false, progress: 30, placed: true });
+  });
+
+  it("doesn't take our starting guess for the reader's own place", () => {
+    window.localStorage.setItem("nv:spoilers:emma", JSON.stringify({ showAll: false, progress: 25, finished: false }));
+    expect(loadView("emma", false)?.placed).toBe(false);
+    saveView("emma", { showAll: false, progress: 25, placed: true }, false);
+    expect(loadView("emma", false)?.placed).toBe(true);
   });
 
   it("ignores broken stored values", () => {

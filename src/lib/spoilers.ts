@@ -18,6 +18,8 @@ export interface SpoilerView {
   showAll: boolean;
   /** 0-100, how far the reader has got; used when `showAll` is false */
   progress: number;
+  /** the reader said where they are; without it `progress` is only our starting guess */
+  placed?: boolean;
 }
 
 type StoredView = SpoilerView & { finished: boolean };
@@ -41,7 +43,12 @@ export function loadView(bookKey: string | null, finished: boolean): SpoilerView
     const v = JSON.parse(raw) as Partial<StoredView>;
     if (typeof v.showAll !== "boolean" || typeof v.progress !== "number" || !Number.isFinite(v.progress)) return null;
     if (finished && !v.finished) return null;
-    return { showAll: v.showAll, progress: Math.max(0, Math.min(100, v.progress)) };
+    return {
+      showAll: v.showAll,
+      progress: Math.max(0, Math.min(100, v.progress)),
+      // Choices saved before 2026-12-22 don't say: any place but the default was theirs.
+      placed: v.placed ?? v.progress !== DEFAULT_PROGRESS,
+    };
   } catch {
     return null;
   }

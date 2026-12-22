@@ -54,7 +54,27 @@ describe("<HomeLibrary>", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^(Still up|Good (morning|afternoon|evening)), Stefano\.$/);
     // the title appears on the plate and on the card
     expect(screen.getAllByText("The Remains of the Day").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("Pick up where you left off")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open the book" })).toBeTruthy();
+  });
+
+  it("shows the last note on the book in hand, and a way to write the next one", () => {
+    const onWrite = vi.fn();
+    const book = { title: "Pride and Prejudice", author: "Jane Austen", startedAt: null, slug: "pride-and-prejudice", glyph: null, place: 40, lastNote: { text: "Why so quickly?", about: "George Wickham" } };
+    const onOpen = view({ continueBook: book, onWrite });
+    expect(screen.getByText("You are at 40%")).toBeTruthy();
+    expect(screen.getByText("Your last note, about George Wickham")).toBeTruthy();
+    expect(screen.getByText("Why so quickly?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+    expect(onWrite).toHaveBeenCalledWith(book);
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open the book" }));
+    expect(onOpen).toHaveBeenCalledWith(book);
+  });
+
+  it("doesn't guess a place, or offer a note on a book without a page", () => {
+    view({ onWrite: vi.fn(), continueBook: { title: "Emma", author: "Jane Austen", startedAt: null, slug: null, glyph: null } });
+    expect(screen.queryByText(/You are at/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Write a note" })).toBeNull();
   });
 
   it("draws the reading shape once there are three fiction books, naming the nearest", () => {

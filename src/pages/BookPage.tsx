@@ -40,7 +40,8 @@ const TabFallback = () => (
     <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
   </div>
 );
-import { ReaderNotes } from "@/components/ReaderNotes";
+import { NotesAside, NotesSection } from "@/components/notes/NotesSection";
+import { PageNotes } from "@/components/notes/PageNotes";
 import { densifyRatingCounts } from "@/lib/rating-counts";
 import { RatingDistributionSkeleton } from "@/components/RatingDistributionSkeleton";
 // recharts + d3 is ~333 kB raw / 84 kB gzip and the chart sits below the
@@ -285,6 +286,13 @@ const BookPage = () => {
     <div className="min-h-screen">
       <BookPageHeader />
 
+      <PageNotes
+        analysis={analysis}
+        cacheKey={cacheKey}
+        view={spoilers}
+        finished={readingStatus === "finished"}
+        selectedCharacterId={selectedCharacterId}
+      >
       <main>
         <BookHero analysis={analysis} cacheKey={cacheKey} coverUrl={coverUrl} slug={slug} onStatus={setReadingStatus} holdBack={holdBack} />
         <DnaTraits analysis={analysis} hideEnding={holdBack} />
@@ -344,9 +352,13 @@ const BookPage = () => {
             </p>
           </div>
 
+        {/* Computers: the notes stay open beside the marker, the map and the timeline. */}
+        <div className={cn(isFiction(analysis) && "xl:grid xl:grid-cols-[minmax(0,1fr)_340px] xl:border-t xl:border-foreground")}>
+        <div className="min-w-0">
         {/* How far have you read: fiction only. Also drives the trait tiles
             above and the essay below (2026-12-21). */}
-        {isFiction(analysis) && <SpoilerStrip view={spoilers} />}
+        {/* Beside the notes there is room for the slider or its shortcuts, not both. */}
+        {isFiction(analysis) && <SpoilerStrip view={spoilers} className="xl:[&_[data-stops]]:hidden" />}
 
         {/* ===================== VIEW TOGGLE ===================== */}
         <section className="ink-border-b flex items-center justify-between px-4 py-3">
@@ -468,20 +480,24 @@ const BookPage = () => {
             </Suspense>
           )}
         </section>
+        </div>
+        {isFiction(analysis) && (
+          <div className="hidden border-l border-foreground bg-card xl:block">
+            <NotesAside className="sticky top-0 max-h-screen p-6" />
+          </div>
+        )}
+        </div>
         </section>
 
         {/* ===================== MY NOTES ===================== */}
-        <section className="mx-auto max-w-[1280px] border-b border-foreground">
-          <h2 className="px-4 pb-4 pt-8 font-serif text-[1.75rem] font-normal leading-tight tracking-[-0.015em] md:px-8 md:pt-12 md:text-[2.5rem]">
-            Your notes
-          </h2>
-          <ReaderNotes
-            cacheKey={cacheKey}
-            bookTitle={analysis.title}
-            bookAuthor={analysis.author}
-            ideas={isNonFiction(analysis) ? analysis.ideaCards : undefined}
-          />
-        </section>
+        <NotesSection
+          bookKey={cacheKey ?? analysis.title}
+          ideas={isNonFiction(analysis) ? analysis.ideaCards : undefined}
+          className={cn(
+            "mx-auto max-w-[1280px] border-b border-foreground px-4 py-8 md:px-8 md:py-12",
+            isFiction(analysis) && "xl:hidden",
+          )}
+        />
 
         {/* ===================== THE READING =====================
             2026-09-19: renamed from "Essay" / "Reader's Notes" — the rail
@@ -510,7 +526,8 @@ const BookPage = () => {
           </div>
         </section>
       </main>
-      <footer className="mx-auto flex max-w-[1280px] justify-end border-t border-foreground/20 px-4 py-3">
+      </PageNotes>
+      <footer className="mx-auto flex max-w-[1280px] justify-end border-t border-foreground/20 px-4 pb-24 pt-3">
         <FeedbackButton page="book" slug={slug} />
       </footer>
     </div>

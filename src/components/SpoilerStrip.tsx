@@ -12,7 +12,7 @@ const STOPS = [10, 25, 50, 75];
  * copies of it.
  */
 export function SpoilerStrip({ view, className }: { view: ReturnType<typeof useSpoilerView>; className?: string }) {
-  const { showAll, progress, showEverything, hideSpoilers, setProgress } = view;
+  const { showAll, progress, placed, showEverything, hideSpoilers, setProgress } = view;
   const at = Math.round(progress);
 
   return (
@@ -27,9 +27,9 @@ export function SpoilerStrip({ view, className }: { view: ReturnType<typeof useS
           <EyeOff className="mt-0.5 h-4 w-4 flex-none" aria-hidden="true" />
         )}
         <span>
-          <strong className="font-semibold">{showAll ? "Showing the whole book." : `Spoilers hidden after ${at}%.`}</strong>{" "}
+          <strong className="font-semibold">{showAll ? "Showing the whole book." : placed ? `You are at ${at}%.` : `Spoilers hidden after ${at}%.`}</strong>{" "}
           <span className="text-muted-foreground">
-            {showAll ? "The ending is visible." : "Move this to where you are."}
+            {showAll ? "The ending is visible." : placed ? "Spoilers stay hidden after this." : "Move this to where you are."}
           </span>
         </span>
       </p>
@@ -47,7 +47,7 @@ export function SpoilerStrip({ view, className }: { view: ReturnType<typeof useS
             aria-label="How far you've read"
             aria-valuetext={`${at}%`}
           />
-          <div className="hidden gap-1 sm:flex">
+          <div data-stops className="hidden gap-1 sm:flex">
             {STOPS.map((p) => (
               <button
                 key={p}

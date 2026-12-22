@@ -476,6 +476,42 @@ export type Database = {
         }
         Relationships: []
       }
+      reader_notes: {
+        Row: {
+          about: string | null
+          cache_key: string
+          created_at: string
+          id: string
+          kind: string
+          note: string
+          place: number | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          about?: string | null
+          cache_key: string
+          created_at?: string
+          id?: string
+          kind?: string
+          note: string
+          place?: number | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          about?: string | null
+          cache_key?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          note?: string
+          place?: number | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       recommendation_blocks: {
         Row: {
           block_type: string
@@ -865,6 +901,19 @@ export type Database = {
         }[]
       }
       my_membership: { Args: never; Returns: Json }
+      my_note_summaries: {
+        Args: never
+        Returns: {
+          cache_key: string
+          furthest: number | null
+          last_about: string | null
+          last_at: string | null
+          last_note: string | null
+          last_place: number | null
+          line: string | null
+          notes: number
+        }[]
+      }
       purge_cold_dna_recommendation_cache: { Args: never; Returns: number }
       purge_cold_novel_analyses: { Args: never; Returns: number }
       purge_cold_shelf_recommendations: { Args: never; Returns: number }

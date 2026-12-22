@@ -1,12 +1,15 @@
 import { cn } from "@/lib/utils";
+import { PenLine } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { GlyphPlate } from "@/components/GlyphPlate";
+import { BookWords } from "@/components/notes/BookWords";
 import { Shelf3D, ShelfReadingRoom } from "@/components/Shelf3D";
 import { LibraryPortrait } from "@/components/LibraryPortrait";
 import { petalPath, readingShape, type ReadingShape } from "@/lib/dna-glyph";
 import { DNA_AXIS_IDS, type NovelAnalysis } from "@/lib/novel-types";
+import type { NoteSummary } from "@/lib/note-summaries";
 import type { Shelf3DBook } from "@/lib/shelf3d";
 
 /** A finished book with just enough analysis to draw its glyph. */
@@ -27,9 +30,14 @@ export interface ContinueBookView {
   startedAt: string | null;
   slug: string | null;
   glyph: NovelAnalysis | null;
+  /** how far in, 0-100; left out when we don't know */
+  place?: number | null;
+  lastNote?: { text: string; about: string | null } | null;
 }
 
 type OpenBook = { title: string; author?: string; slug?: string | null };
+
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary";
 
 function greeting(now: Date): string {
   const h = now.getHours();
@@ -71,6 +79,8 @@ export function HomeLibrary({
   recommendation,
   books,
   onOpen,
+  onWrite,
+  noteSummaries,
   starter,
 }: {
   name: string | null;
@@ -83,9 +93,14 @@ export function HomeLibrary({
   recommendation: { title: string; author: string; why: string } | null;
   books: LibraryBook[];
   onOpen: (b: OpenBook) => void;
+  /** opens the book in hand with an empty note */
+  onWrite?: (b: ContinueBookView) => void;
+  /** what they wrote, by cache_key; null or left out when it isn't known */
+  noteSummaries?: Map<string, NoteSummary> | null;
   /** First-run "add 3 books" step; shown instead of the empty "Continue reading" card. */
   starter?: ReactNode;
 }) {
+  const canWrite = !!onWrite && !!continueBook?.slug;
   const fiction = books.filter((b) => b.fiction && b.glyph);
   const scores = fiction.map((b) => {
     const m = new Map<string, number>((b.glyph?.dna?.axes ?? []).map((a) => [a.id as string, a.score]));
@@ -126,36 +141,63 @@ export function HomeLibrary({
         <div className="flex min-w-0 flex-[1_1_520px] flex-col gap-7">
           {starter}
           {continueBook ? (
-            <button
-              type="button"
-              onClick={() => onOpen(continueBook)}
-              className="flex flex-wrap gap-6 border border-foreground bg-card p-5 text-left text-foreground md:p-6"
-            >
-              <span className="block aspect-[2/3] w-[110px] flex-none border border-foreground md:w-[150px]">
-                {continueBook.glyph ? (
-                  <GlyphPlate analysis={continueBook.glyph} titleClassName="text-sm md:text-[17px]" />
-                ) : (
-                  <span className="flex h-full w-full items-center justify-center bg-foreground font-serif text-4xl italic text-background">
-                    {continueBook.title.charAt(0).toUpperCase()}
+            <section aria-label="Continue reading" className="flex flex-col border border-foreground bg-card">
+              <div className="flex gap-4 p-4 md:gap-6 md:p-6">
+                <span className="block aspect-[2/3] w-[96px] flex-none self-start border border-foreground md:w-[150px]">
+                  {continueBook.glyph ? (
+                    <GlyphPlate analysis={continueBook.glyph} titleClassName="text-sm md:text-[17px]" />
+                  ) : (
+                    <span className="flex h-full w-full items-center justify-center bg-foreground font-serif text-4xl italic text-background">
+                      {continueBook.title.charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                </span>
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <h2 className="text-balance font-serif text-[1.75rem] font-normal leading-[1.05] md:text-[2.125rem]">{continueBook.title}</h2>
+                  <span className="text-[15px] text-foreground/80">
+                    {continueBook.author || "Unknown author"}
+                    {continueBook.startedAt
+                      ? ` · started ${new Date(continueBook.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
+                      : ""}
                   </span>
+                  {typeof continueBook.place === "number" && (
+                    <div className="mt-auto flex flex-col gap-1.5 pt-3">
+                      <span className="text-[15px]">You are at {continueBook.place}%</span>
+                      <span aria-hidden="true" className="block h-1 bg-foreground/15">
+                        <span className="block h-1 bg-foreground" style={{ width: `${continueBook.place}%` }} />
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+              {continueBook.lastNote && (
+                <div className="flex flex-col gap-1 border-t border-foreground/25 px-4 py-3.5 md:px-6">
+                  <span className="text-sm font-semibold">
+                    {`Your last note${continueBook.lastNote.about ? `, about ${continueBook.lastNote.about}` : ""}`}
+                  </span>
+                  <p className="line-clamp-4 whitespace-pre-wrap break-words font-serif text-lg leading-snug">{continueBook.lastNote.text}</p>
+                </div>
+              )}
+              <div className="flex border-t border-foreground">
+                <button
+                  type="button"
+                  onClick={() => onOpen(continueBook)}
+                  className={cn("h-[52px] flex-1 text-[15px] font-medium", FOCUS, canWrite ? "hover:bg-foreground/[0.06]" : "bg-foreground text-background hover:bg-foreground/90")}
+                >
+                  Open the book
+                </button>
+                {canWrite && (
+                  <button
+                    type="button"
+                    onClick={() => onWrite?.(continueBook)}
+                    className={cn("flex h-[52px] flex-1 items-center justify-center gap-2 bg-foreground text-[15px] font-medium text-background hover:bg-foreground/90", FOCUS)}
+                  >
+                    <PenLine className="h-[18px] w-[18px]" aria-hidden="true" />
+                    Write a note
+                  </button>
                 )}
-              </span>
-              <span className="flex min-w-0 flex-[1_1_220px] flex-col gap-3">
-                <span className="text-[13px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                  Continue reading
-                </span>
-                <span className="font-serif text-[1.75rem] leading-[1.05] md:text-[2.125rem]">{continueBook.title}</span>
-                <span className="text-[15px] text-foreground/80">
-                  {continueBook.author || "Unknown author"}
-                  {continueBook.startedAt
-                    ? ` · started ${new Date(continueBook.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
-                    : ""}
-                </span>
-                <span className="mt-auto inline-flex w-fit bg-foreground px-5 py-3 text-[15px] font-medium text-background">
-                  Pick up where you left off
-                </span>
-              </span>
-            </button>
+              </div>
+            </section>
           ) : starter ? null : (
             <Link
               to="/shelf"
@@ -212,6 +254,7 @@ export function HomeLibrary({
             <ShelfReadingRoom
               book={b}
               eyebrow={`Finished${b.rating !== null ? ` · rated ${b.rating}/10` : ""}`}
+              words={noteSummaries && <BookWords summary={noteSummaries.get(byKey.get(b.key)?.cacheKey ?? "")} finished />}
             >
               <button
                 type="button"

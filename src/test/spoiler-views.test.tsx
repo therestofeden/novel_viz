@@ -121,7 +121,7 @@ describe("SpoilerStrip", () => {
     fireEvent.change(screen.getByRole("slider"), { target: { value: "60" } });
     first.unmount();
     render(<Harness />);
-    expect(screen.getByText("Spoilers hidden after 60%.")).toBeTruthy();
+    expect(screen.getByText("You are at 60%.")).toBeTruthy();
   });
 
   it("opens by itself when the book is finished", () => {

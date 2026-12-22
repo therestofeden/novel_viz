@@ -63,7 +63,8 @@ const TabFallback = () => (
 );
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { RefinementPrompts } from "@/components/RefinementPrompts";
-import { ReaderNotes } from "@/components/ReaderNotes";
+import { NotesSection } from "@/components/notes/NotesSection";
+import { PageNotes } from "@/components/notes/PageNotes";
 import { useBetaFeature, useMembership } from "@/hooks/useMembership";
 import { BookHero } from "@/components/BookHero";
 import { DnaTraits } from "@/components/DnaTraits";
@@ -80,7 +81,8 @@ import { EssayGate } from "@/components/EssayGate";
 import { SpoilerStrip } from "@/components/SpoilerStrip";
 import type { ReadingStatus } from "@/components/ReadingStatusControl";
 import { useSpoilerView } from "@/hooks/useSpoilerView";
-import { summaryOpening } from "@/lib/spoilers";
+import { loadNoteSummaries, type NoteSummary } from "@/lib/note-summaries";
+import { loadView, summaryOpening } from "@/lib/spoilers";
 import { tokenOverlap } from "@/lib/token-overlap";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -809,6 +811,7 @@ const Index = () => {
     books: LibraryBook[];
   };
   const [libraryProfile, setLibraryProfile] = useState<LibraryProfile | null>(null);
+  const [noteSummaries, setNoteSummaries] = useState<Map<string, NoteSummary> | null>(null);
   // Bumped by the first-run StarterShelf after each add, to re-read the home data.
   const [homeReload, setHomeReload] = useState(0);
 
@@ -819,11 +822,12 @@ const Index = () => {
       setNotesWaiting([]);
       setHomeRecommendation(null);
       setLibraryProfile(null);
+      setNoteSummaries(null);
       return;
     }
     let cancelled = false;
     (async () => {
-      const [{ data: shelfRows }, { data: takeawayRows }, { data: overrideRows }] = await Promise.all([
+      const [{ data: shelfRows }, { data: takeawayRows }, { data: overrideRows }, summaries] = await Promise.all([
         supabase.from("shelf_books").select("title, author, status, started_at, finished_at, cache_key, rating"),
         supabase
           .from("book_takeaways")
@@ -836,8 +840,10 @@ const Index = () => {
           .select("cache_key")
           .order("updated_at", { ascending: false })
           .limit(1),
+        loadNoteSummaries(),
       ]);
       if (cancelled) return;
+      setNoteSummaries(summaries);
 
       const rows = shelfRows ?? [];
       setShelfCounts({
@@ -896,7 +902,13 @@ const Index = () => {
       if (cancelled) return;
       if (reading) {
         const hit = reading.cache_key ? byKey.get(reading.cache_key) : undefined;
+        const words = summaries?.get(reading.cache_key);
+        // Where they said they are in this browser, or the furthest note from any other.
+        const view = loadView(reading.cache_key, false);
+        const place = view?.placed ? Math.round(view.progress) : (words?.furthest ?? null);
         setContinueBook({
+          place: hit?.fiction ? place : null,
+          lastNote: words?.lastNote ? { text: words.lastNote, about: words.lastAbout } : null,
           title: reading.title,
           author: reading.author,
           startedAt: reading.started_at,
@@ -1681,6 +1693,8 @@ const Index = () => {
                 recommendation={homeRecommendation}
                 books={libraryProfile?.books ?? []}
                 onOpen={openBookInline}
+                onWrite={(b) => navigate(`/book/${b.slug}?note=1`)}
+                noteSummaries={noteSummaries}
                 starter={
                   shelfCounts && shelfCounts.total < 3 ? (
                     <StarterShelf
@@ -1808,7 +1822,13 @@ const Index = () => {
         )}
 
         {analysis && (
-          <div>
+          <PageNotes
+            analysis={analysis}
+            cacheKey={cacheKey}
+            view={spoilers}
+            finished={readingStatus === "finished"}
+            selectedCharacterId={selectedCharacterId}
+          >
             {/* ===================== ANALYSIS MASTHEAD ===================== */}
             <BookHero
               analysis={analysis}
@@ -1979,12 +1999,11 @@ const Index = () => {
             )}
 
             {/* ===================== READING NOTES ===================== */}
-            <ReaderNotes
-            cacheKey={cacheKey}
-            bookTitle={analysis.title}
-            bookAuthor={analysis.author}
-            ideas={isNonFiction(analysis) ? analysis.ideaCards : undefined}
-          />
+            <NotesSection
+              bookKey={cacheKey ?? analysis.title}
+              ideas={isNonFiction(analysis) ? analysis.ideaCards : undefined}
+              className="ink-border-b px-4 py-8 md:px-8 md:py-12"
+            />
 
             {/* ===================== READER'S NOTES ===================== */}
             <section className="grid grid-cols-12 gap-0">
@@ -2004,7 +2023,7 @@ const Index = () => {
                 </div>
               </div>
             </section>
-          </div>
+          </PageNotes>
         )}
       </main>
 

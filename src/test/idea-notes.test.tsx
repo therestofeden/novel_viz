@@ -26,7 +26,9 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 
 import { IdeasTab } from "@/components/IdeasTab";
-import { ReaderNotes } from "@/components/ReaderNotes";
+import { NotesSection } from "@/components/notes/NotesSection";
+import { PageNotes } from "@/components/notes/PageNotes";
+import { useSpoilerView } from "@/hooks/useSpoilerView";
 import { resetIdeaNotes } from "@/lib/idea-notes";
 
 const KEY = "v3|sapiens||";
@@ -37,8 +39,13 @@ const BOOK = {
     { id: "i2", tag: "evidence", claim: "Wheat domesticated us.", evidence: "e" },
   ],
 } as unknown as NonFictionAnalysis;
-const page = () =>
-  render(<MemoryRouter><IdeasTab analysis={BOOK} cacheKey={KEY} /><ReaderNotes cacheKey={KEY} bookTitle="Sapiens" ideas={BOOK.ideaCards} /></MemoryRouter>);
+const Page = () => (
+  <PageNotes analysis={BOOK} cacheKey={KEY} view={useSpoilerView(KEY, false)} finished={false}>
+    <IdeasTab analysis={BOOK} cacheKey={KEY} />
+    <NotesSection bookKey={KEY} ideas={BOOK.ideaCards} />
+  </PageNotes>
+);
+const page = () => render(<MemoryRouter><Page /></MemoryRouter>);
 const cards = async () => {
   fireEvent.click(await screen.findByRole("button", { name: /^cards/i }));
   await screen.findAllByRole("button", { name: /idea/ }); // the views cross-fade

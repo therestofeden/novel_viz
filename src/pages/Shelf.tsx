@@ -20,9 +20,12 @@ import { RatingDistributionSkeleton } from "@/components/RatingDistributionSkele
 // it must not gate the shelf list from painting.
 const RatingDistribution = lazy(() => import("@/components/RatingDistribution"));
 import { ReadingStatusControl, STATUS_ORDER, STATUS_WORD, statusPatch, type ReadingStatus } from "@/components/ReadingStatusControl";
+import { BookWords } from "@/components/notes/BookWords";
+import { FinishMoment } from "@/components/notes/FinishMoment";
 import { Shelf3D, ShelfReadingRoom } from "@/components/Shelf3D";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { glyphSource } from "@/lib/dna-glyph";
+import { loadNoteSummaries, type NoteSummary } from "@/lib/note-summaries";
 import type { NovelAnalysis } from "@/lib/novel-types";
 import { GLYPH_SELECT, shelfToggleClass, titledGlyph, type Shelf3DBook } from "@/lib/shelf3d";
 
@@ -74,6 +77,19 @@ const Shelf = () => {
   // Latest write number per row; a response that isn't the latest is ignored.
   const statusSeq = useRef(new Map<string, number>());
   const [announce, setAnnounce] = useState("");
+  // What the reader wrote on each book; null until (or unless) it could be read.
+  const [noteSummaries, setNoteSummaries] = useState<Map<string, NoteSummary> | null>(null);
+  const [finishing, setFinishing] = useState<{ id: string; just: boolean } | null>(null);
+  const userId = user?.id;
+  useEffect(() => {
+    // Read again when the finishing screen closes: it may have added a line.
+    if (!userId || finishing) return;
+    let cancelled = false;
+    loadNoteSummaries().then((s) => !cancelled && s && setNoteSummaries(s));
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, finishing]);
 
   useEffect(() => {
     if (!loading && !session) navigate("/auth?next=/shelf", { replace: true });
@@ -183,11 +199,9 @@ const Shelf = () => {
       setBooks(prev);
       toast.error("Couldn't remove book");
     } else {
-      // Removing a shelf entry also deletes any note attached to it — offer
-      // an undo (re-insert onto the default shelf) rather than a blocking
-      // confirm, so a misclick can't silently destroy a reader's notes.
+      // Offer an undo (re-insert onto the default shelf) rather than a
+      // blocking confirm. Notes live in reader_notes and stay either way.
       toast.success("Removed from shelf", {
-        description: removed?.note ? "Your note was removed too." : undefined,
         action: removed && user && defaultShelfId
           ? {
               label: "Undo",
@@ -256,6 +270,7 @@ const Shelf = () => {
     const ok = await writeStatus(book.id, prev, next, book.title);
     if (!ok) return;
     track("status_set", { status: nextStatus });
+    if (nextStatus === "finished") setFinishing({ id: book.id, just: prev.status === "reading" });
     // Leaving Read clears the rating and dates (DB rule). Offer a way back.
     if (prev.rating != null && next.rating == null) {
       toast(`Rating ${prev.rating}/10 removed`, {
@@ -283,6 +298,7 @@ const Shelf = () => {
 
   // The 3D shelf (2026-12-01) replaced "The list". Recency = when it was added.
   const byId = useMemo(() => new Map(books.map((b) => [b.id, b])), [books]);
+  const finishingBook = finishing ? byId.get(finishing.id) : undefined;
   const shelfBooks = useMemo<Shelf3DBook[]>(
     () =>
       books
@@ -467,6 +483,15 @@ const Shelf = () => {
                           <ClassicBadge title={b.title} author={b.author} />
                         </>
                       }
+                      words={
+                        noteSummaries && (
+                          <BookWords
+                            summary={noteSummaries.get(b.cache_key)}
+                            finished={b.status === "finished"}
+                            onAddLine={() => setFinishing({ id: b.id, just: false })}
+                          />
+                        )
+                      }
                     >
                       <Link
                         to={
@@ -527,6 +552,18 @@ const Shelf = () => {
           )}
         </div>
       </main>
+      {finishingBook && (
+        <FinishMoment
+          open
+          onClose={() => setFinishing(null)}
+          title={finishingBook.title}
+          cacheKey={finishingBook.cache_key}
+          glyph={titledGlyph(glyphByCacheKey.get(finishingBook.cache_key), finishingBook.title)}
+          justFinished={!!finishing?.just}
+          rating={finishingBook.rating}
+          onRate={(r) => setRating(finishingBook, r)}
+        />
+      )}
     </div>
   );
 };

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { NovelVizLogo } from "@/components/NovelVizLogo";
 import { toast } from "sonner";
@@ -49,6 +49,8 @@ const Auth = () => {
   const [formError, setFormError] = useState<string | null>(null);
   // They came here from "Save to shelf": say the book is being kept for them.
   const [keeping] = useState(() => (rawNext ? readPendingSave()?.title ?? null : null));
+  // ...or from "Sign in to save" on a note: say their words are safe.
+  const noteOn = (useLocation().state as { noteOn?: string } | null)?.noteOn;
 
   useEffect(() => {
     if (!loading && session) {
@@ -163,7 +165,9 @@ const Auth = () => {
           </h1>
 
           <p className="mt-6 max-w-xl font-serif text-base leading-relaxed text-muted-foreground md:text-lg">
-            {keeping
+            {noteOn
+              ? `${mode === "signup" ? "Create a free account" : "Sign in"} and your note on ${noteOn} is saved. We're keeping it for you.`
+              : keeping
               ? mode === "signup"
                 ? `Create a free account and ${keeping} goes straight onto your shelf. It takes a minute.`
                 : `Sign in and ${keeping} goes straight onto your shelf.`

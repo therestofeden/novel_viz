@@ -461,11 +461,14 @@ export function ShelfReadingRoom({
   book,
   eyebrow,
   badges,
+  words,
   children,
 }: {
   book: Shelf3DBook;
   eyebrow: ReactNode;
   badges?: ReactNode;
+  /** the reader's own words about it */
+  words?: ReactNode;
   /** actions row */
   children?: ReactNode;
 }) {
@@ -501,8 +504,11 @@ export function ShelfReadingRoom({
         )}
       </div>
       {/* Phones: the full width of the card. Beside the glyph, "Want to read" overlapped its neighbour. */}
-      {children && (
-        <div className="col-span-2 flex flex-wrap items-center gap-2 md:col-span-1 md:col-start-2">{children}</div>
+      {(words || children) && (
+        <div className="col-span-2 flex flex-col gap-4 md:col-span-1 md:col-start-2">
+          {words}
+          {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+        </div>
       )}
     </div>
   );

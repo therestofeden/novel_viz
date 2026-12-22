@@ -9,8 +9,10 @@ import { emitShelfChanged, onShelfChanged } from "@/lib/shelf-events";
 import { rememberSave } from "@/lib/pending-save";
 import { useAuth } from "@/hooks/useAuth";
 import { RatingControl } from "@/components/RatingControl";
+import { usePageNotes } from "@/components/notes/context";
+import { FinishMoment } from "@/components/notes/FinishMoment";
 import { NovelAnalysis } from "@/lib/novel-types";
-import { normalizeForSearch } from "@/lib/utils";
+import { findShelfRow, type ShelfBookLookupRow, type ShelfRow } from "@/lib/shelf-lookup";
 import {
   ReadingStatusControl,
   STATUS_WORD,
@@ -20,57 +22,6 @@ import {
 
 // Kept as a re-export for older imports. The source of truth is ReadingStatusControl.
 export { STATUS_WORD };
-
-type ShelfRow = {
-  id: string;
-  status: ReadingStatus;
-  rating: number | null;
-  started_at: string | null;
-  finished_at: string | null;
-  note: string | null;
-};
-
-export type ShelfBookLookupRow = ShelfRow & { cache_key: string; title: string; author: string };
-
-const authorSurname = (name: string): string => {
-  const parts = normalizeForSearch(name).split(" ");
-  return parts[parts.length - 1] ?? "";
-};
-
-/**
- * Finds this book's existing row on the shelf, if any. Matches by
- * normalized title (+ author surname when both sides have one) instead of
- * an exact cache_key match — cache_key embeds whatever author string a
- * given analysis run happened to return, and that can drift for the same
- * book across separate analyses (e.g. "" vs "John Steinbeck"), which used
- * to let the same title silently get added to the shelf twice. Falls back
- * to an exact cache_key match first, since it's the most precise signal
- * when available.
- */
-export function findShelfRow(
-  rows: ShelfBookLookupRow[],
-  title: string,
-  author: string | null | undefined,
-  cacheKey: string | null,
-): ShelfBookLookupRow | null {
-  if (cacheKey) {
-    const byCacheKey = rows.find((r) => r.cache_key === cacheKey);
-    if (byCacheKey) return byCacheKey;
-  }
-
-  const normTitle = normalizeForSearch(title);
-  const candidates = rows.filter((r) => normalizeForSearch(r.title) === normTitle);
-  if (candidates.length === 0) return null;
-  if (candidates.length === 1) return candidates[0];
-
-  // Multiple rows share this normalized title — disambiguate by author
-  // surname when we have one on both sides; otherwise just take the first.
-  if (author && author.trim() && author !== "Unknown") {
-    const authorMatch = candidates.find((r) => normalizeForSearch(r.author).includes(authorSurname(author)));
-    if (authorMatch) return authorMatch;
-  }
-  return candidates[0];
-}
 
 interface Props {
   analysis: NovelAnalysis;
@@ -99,9 +50,12 @@ export const ShelfChip = ({ analysis, cacheKey, onStatus }: Props) => {
   // Polite live-region text. Status changes are announced here because the
   // focused radio's own name doesn't change.
   const [announce, setAnnounce] = useState("");
+  // Tapping "Read" opens the finishing screen; so does "one line" under Your notes.
+  const page = usePageNotes();
+  const [finish, setFinish] = useState<"finished" | "read" | null>(null);
   // Each status write gets a number; a response that isn't the latest one is ignored.
   const writeSeq = useRef(0);
-  // Bumped when another component (ReaderNotes) changes this book's row, so we re-read it.
+  // Bumped when something else (a first note, a save that waited for sign-up) changes this book's row, so we re-read it.
   const [reloadKey, setReloadKey] = useState(0);
   useEffect(() => onShelfChanged(cacheKey, "chip", () => setReloadKey((k) => k + 1)), [cacheKey]);
   const notify = () => cacheKey && emitShelfChanged({ cacheKey, source: "chip" });
@@ -183,7 +137,7 @@ export const ShelfChip = ({ analysis, cacheKey, onStatus }: Props) => {
     const now = new Date().toISOString();
     try {
       // Upsert on the UNIQUE (shelf_id, cache_key) key: if the book was
-      // already added elsewhere (e.g. by ReaderNotes) and this component
+      // already added elsewhere (e.g. by a first note) and this component
       // hadn't heard yet, set its status instead of failing. The note and
       // rating aren't in the payload, so they are left as they are.
       const { data: inserted, error } = await supabase
@@ -208,7 +162,8 @@ export const ShelfChip = ({ analysis, cacheKey, onStatus }: Props) => {
       track("shelf_add", { status });
       notify();
       setAnnounce(`${analysis.title} added to your shelf as ${STATUS_WORD[status]}`);
-      toast.success(`Added to your shelf · ${STATUS_WORD[status]}`);
+      if (status === "finished") setFinish("read");
+      else toast.success(`Added to your shelf · ${STATUS_WORD[status]}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't update shelf");
     } finally {
@@ -227,7 +182,6 @@ export const ShelfChip = ({ analysis, cacheKey, onStatus }: Props) => {
       setRow(null);
       notify();
       toast.success("Removed from your shelf", {
-        description: removed.note ? "Your note was removed too." : undefined,
         action: {
           label: "Undo",
           onClick: async () => {
@@ -292,6 +246,7 @@ export const ShelfChip = ({ analysis, cacheKey, onStatus }: Props) => {
     const ok = await writeStatus(prev, next);
     if (!ok) return;
     track("status_set", { status: nextStatus });
+    if (nextStatus === "finished") setFinish(prev.status === "reading" ? "finished" : "read");
     // Leaving Read clears the rating and dates (DB rule). Offer a way back
     // instead of losing them silently.
     if (prev.rating != null && next.rating == null) {
@@ -377,6 +332,21 @@ export const ShelfChip = ({ analysis, cacheKey, onStatus }: Props) => {
       <span role="status" aria-live="polite" className="sr-only">
         {announce}
       </span>
+      {row && cacheKey && (
+        <FinishMoment
+          open={finish !== null || !!page?.finishing}
+          onClose={() => {
+            setFinish(null);
+            page?.setFinishing(false);
+          }}
+          title={analysis.title}
+          cacheKey={cacheKey}
+          glyph={analysis}
+          justFinished={finish !== "read"}
+          rating={row.rating}
+          onRate={setRating}
+        />
+      )}
     </div>
   );
 };

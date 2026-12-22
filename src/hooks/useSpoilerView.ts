@@ -26,11 +26,13 @@ export function useSpoilerView(bookKey: string | null, finished: boolean) {
   const showEverything = useCallback(() => choose({ showAll: true }), [choose]);
   const hideSpoilers = useCallback(() => choose({ showAll: false }), [choose]);
   /** Moving the marker always means "hold back what comes after this". */
-  const setProgress = useCallback((progress: number) => choose({ showAll: false, progress }), [choose]);
+  const setProgress = useCallback((progress: number) => choose({ showAll: false, progress, placed: true }), [choose]);
 
   return {
     showAll: view.showAll,
     progress: view.progress,
+    /** the reader said where they are; false while `progress` is only our starting guess */
+    placed: view.placed === true,
     /** what the views draw up to */
     effectiveProgress: view.showAll ? 100 : view.progress,
     /** nothing is held back, by choice or because the marker is at the end */

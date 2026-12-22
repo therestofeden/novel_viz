@@ -150,7 +150,7 @@ function Perks() {
       <li className="flex gap-3">
         <PenLine className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="text-sm leading-relaxed">
-          <span className="font-medium">My Notes</span> on every book: your thoughts, quotes and questions, saved as you type.
+          <span className="font-medium">My Notes</span> on every book: your thoughts, quotes and questions, kept with your place in the story.
         </span>
       </li>
       <li className="flex gap-3">
