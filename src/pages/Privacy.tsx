@@ -23,7 +23,7 @@ const Privacy = () => (
         Privacy Policy
       </h1>
       <p className="meta mt-3 text-muted-foreground">
-        Last updated: November 18, 2026
+        Last updated: December 22, 2026
       </p>
 
       <div className="mt-12 space-y-10 font-serif text-base leading-relaxed text-foreground/90">
@@ -69,7 +69,8 @@ const Privacy = () => (
             themes, etc.) is cached in our database so you and other users don't have to
             regenerate the same analysis. Cached analyses are keyed by book title — no personal
             information is stored alongside them. Shelf entries (which books you've saved and
-            your reading status) are stored per-account and are only visible to you.
+            your reading status) and the shape you draw are stored per-account and are only visible to you.
+            A shape you draw before signing in stays in your browser until you save it.
           </p>
 
           <h3 className="mb-2 mt-6 font-sans text-sm font-bold uppercase tracking-widest text-muted-foreground">Usage data</h3>

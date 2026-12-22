@@ -105,18 +105,18 @@ export function hasEnoughDna(axes: GlyphAxis[]): boolean {
   return axes.filter((a) => a.score !== null).length >= 6;
 }
 
-/** One SVG path holding all twelve petals (kites from the centre outwards). */
+/** One petal: a kite from the centre outwards, as long as its score. */
+export function petal(i: number, score: number | null): string {
+  const v = Math.max(MIN_LEN, (score ?? 0) / 100);
+  const a = angle(i);
+  const tip = R_INNER + v * (R_MAX - R_INNER);
+  const mid = R_INNER + (tip - R_INNER) * 0.42;
+  return `M${pt(R_INNER * 0.4, a)} L${pt(mid, a - HALF_WIDTH)} L${pt(tip, a)} L${pt(mid, a + HALF_WIDTH)} Z`;
+}
+
+/** One SVG path holding all twelve petals. */
 export function petalPath(scores: Array<number | null>): string {
-  let d = "";
-  for (let i = 0; i < 12; i++) {
-    const s = scores[i];
-    const v = Math.max(MIN_LEN, (s ?? 0) / 100);
-    const a = angle(i);
-    const tip = R_INNER + v * (R_MAX - R_INNER);
-    const mid = R_INNER + (tip - R_INNER) * 0.42;
-    d += `M${pt(R_INNER * 0.4, a)} L${pt(mid, a - HALF_WIDTH)} L${pt(tip, a)} L${pt(mid, a + HALF_WIDTH)} Z `;
-  }
-  return d.trim();
+  return Array.from({ length: 12 }, (_, i) => petal(i, scores[i])).join(" ");
 }
 
 /** Faint guide spokes, one per axis. */

@@ -11,6 +11,10 @@ Deno.test("drops unknown events, keeps allowed", () => {
   assertEquals(r?.length, 1);
   assertEquals(r?.[0].props, { slug: "dune" });
 });
+Deno.test("keeps the three steps of Draw your shape", () => {
+  const events = ["shape_started", "shape_drawn", "shape_saved"].map((event) => ({ event, props: { answers: 5, loved: 3 } }));
+  assertEquals(validateBatch({ session_id: "abcdefgh12", events })?.map((e) => e.event), ["shape_started", "shape_drawn", "shape_saved"]);
+});
 Deno.test("props: flat scalars only, capped", () => {
   const p = cleanProps({ a: { nested: 1 }, b: "x".repeat(500), c: 5, "bad key!": 1 });
   assertEquals(Object.keys(p).sort(), ["b", "c"]);

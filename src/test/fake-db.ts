@@ -1,6 +1,6 @@
 /**
  * An in-memory stand-in for the Supabase client: enough of PostgREST for
- * select, insert, update and delete by column. Use it with
+ * select, insert, upsert, update and delete by column. Use it with
  *   vi.mock("@/integrations/supabase/client", async () => (await import("./fake-db")).client);
  */
 type Row = Record<string, unknown>;
@@ -24,13 +24,17 @@ function query(table: string) {
   let op: "select" | "insert" | "update" | "delete" = "select";
   let body: Row = {};
   let single = false;
+  let conflict: string[] = [];
+  const among: [string, unknown[]][] = [];
   const run = () => {
     if (op !== "select") db.writes.push([`${table}.${op}`, body]);
     if (db.refuse) return { data: null, error: db.refuse };
     const all = (db.tables[table] ??= []);
-    const hit = (r: Row) => where.every(([k, v]) => r[k] === v);
+    const hit = (r: Row) => where.every(([k, v]) => r[k] === v) && among.every(([k, vs]) => vs.includes(r[k]));
     let out = all.filter(hit);
-    if (op === "insert") {
+    const old = conflict.length ? all.find((r) => conflict.every((k) => r[k] === body[k])) : undefined;
+    if (op === "insert" && old) out = [Object.assign(old, body)];
+    else if (op === "insert") {
       made += 1;
       out = [{ id: `row${made}`, created_at: new Date(Date.UTC(2026, 11, 22, 8, 0, made)).toISOString(), ...body }];
       all.push(...out);
@@ -42,7 +46,9 @@ function query(table: string) {
   const c: Record<string, unknown> = {};
   for (const k of ["select", "order", "limit"]) c[k] = () => c;
   c.eq = (k: string, v: unknown) => (where.push([k, v]), c);
-  c.insert = c.upsert = (b: Row) => ((op = "insert"), (body = b), c);
+  c.in = (k: string, v: unknown[]) => (among.push([k, v]), c);
+  c.insert = (b: Row) => ((op = "insert"), (body = b), c);
+  c.upsert = (b: Row, o?: { onConflict?: string }) => ((op = "insert"), (body = b), (conflict = o?.onConflict?.split(",") ?? []), c);
   c.update = (b: Row) => ((op = "update"), (body = b), c);
   c.delete = () => ((op = "delete"), c);
   c.single = c.maybeSingle = () => ((single = true), c);

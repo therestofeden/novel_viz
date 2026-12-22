@@ -62,7 +62,8 @@ export function findShelfRow(
  */
 export async function addIfMissing(
   userId: string,
-  book: { cacheKey: string; title: string; author: string; status: ReadingStatus },
+  /** `undated`: read at some point, we don't know when, so it isn't counted as finished this year */
+  book: { cacheKey: string; title: string; author: string; status: ReadingStatus; undated?: boolean },
   source: string,
 ): Promise<"added" | "there" | "failed"> {
   const { data: shelves } = await supabase.from("shelves").select("id").eq("user_id", userId).eq("is_default", true).limit(1);
@@ -82,8 +83,8 @@ export async function addIfMissing(
     title: book.title,
     author: book.author,
     status: book.status,
-    started_at: book.status === "want" ? null : now,
-    finished_at: book.status === "finished" ? now : null,
+    started_at: book.status === "want" || book.undated ? null : now,
+    finished_at: book.status === "finished" && !book.undated ? now : null,
   });
   if (error) return error.code === "23505" ? "there" : "failed";
   emitShelfChanged({ cacheKey: book.cacheKey, source });

@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import { PenLine } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { GlyphPlate } from "@/components/GlyphPlate";
@@ -9,8 +9,12 @@ import { Shelf3D, ShelfReadingRoom } from "@/components/Shelf3D";
 import { LibraryPortrait } from "@/components/LibraryPortrait";
 import { petalPath, readingShape, type ReadingShape } from "@/lib/dna-glyph";
 import { DNA_AXIS_IDS, type NovelAnalysis } from "@/lib/novel-types";
+import type { Answers } from "@/lib/drawn-shape";
 import type { NoteSummary } from "@/lib/note-summaries";
 import type { Shelf3DBook } from "@/lib/shelf3d";
+
+// Brings the list of well-known books with it, so it loads after the page.
+const ReadingPanel = lazy(() => import("@/components/ReadingPanel"));
 
 /** A finished book with just enough analysis to draw its glyph. */
 export interface LibraryBook {
@@ -82,6 +86,7 @@ export function HomeLibrary({
   onWrite,
   noteSummaries,
   starter,
+  reader,
 }: {
   name: string | null;
   search: ReactNode;
@@ -99,18 +104,27 @@ export function HomeLibrary({
   noteSummaries?: Map<string, NoteSummary> | null;
   /** First-run "add 3 books" step; shown instead of the empty "Continue reading" card. */
   starter?: ReactNode;
+  /** Adds what they told us they like to the reading shape; left out until it's loaded. */
+  reader?: { id: string; answers: Answers | null | undefined; shelfTitles: string[] };
 }) {
   const canWrite = !!onWrite && !!continueBook?.slug;
-  const fiction = books.filter((b) => b.fiction && b.glyph);
-  const scores = fiction.map((b) => {
-    const m = new Map<string, number>((b.glyph?.dna?.axes ?? []).map((a) => [a.id as string, a.score]));
-    return {
-      title: b.title,
-      scores: DNA_AXIS_IDS.map((id) => (m.has(id) ? (m.get(id) as number) : null)),
-    };
-  });
+  const scores = useMemo(
+    () =>
+      books
+        .filter((b) => b.fiction && b.glyph)
+        .map((b) => {
+          const m = new Map<string, number>((b.glyph?.dna?.axes ?? []).map((a) => [a.id as string, a.score]));
+          return {
+            title: b.title,
+            rating: b.rating,
+            scores: DNA_AXIS_IDS.map((id) => (m.has(id) ? (m.get(id) as number) : null)),
+          };
+        }),
+    [books],
+  );
   const shape: ReadingShape | null = readingShape(scores);
   const outlines = scores.map((s) => petalPath(s.scores));
+  const portrait = <LibraryPortrait className="min-w-0 flex-[1_1_440px]" shape={shape} outlines={outlines} count={scores.length} />;
   // Finished books arrive newest-finished first; that order is "Recently finished".
   const byKey = useMemo(() => new Map(books.map((b) => [`${b.cacheKey}|${b.title}`, b])), [books]);
   const shelfBooks = useMemo<Shelf3DBook[]>(
@@ -234,7 +248,19 @@ export function HomeLibrary({
           )}
         </div>
 
-        <LibraryPortrait className="min-w-0 flex-[1_1_440px]" shape={shape} outlines={outlines} count={fiction.length} />
+        {reader ? (
+          <Suspense fallback={portrait}>
+            <ReadingPanel
+              className="min-w-0 flex-[1_1_440px]"
+              userId={reader.id}
+              answers={reader.answers}
+              books={scores}
+              haveTitles={reader.shelfTitles}
+            />
+          </Suspense>
+        ) : (
+          portrait
+        )}
       </section>
 
       <section className="flex flex-col gap-4">

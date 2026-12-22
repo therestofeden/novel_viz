@@ -13,6 +13,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ChunkErrorRecovery } from "@/components/ChunkErrorRecovery";
 import { UpdatePrompt } from "@/components/UpdatePrompt";
 import { PendingSave } from "@/components/PendingSave";
+import { PendingShape } from "@/components/PendingShape";
 
 // Route-split: only Index ships in the initial bundle. The rest load on navigation.
 const BookPage = lazy(() => import("./pages/BookPage.tsx"));
@@ -40,6 +41,7 @@ const App = () => (
         <UpdatePrompt />
         <AuthProvider>
           <PendingSave />
+          <PendingShape />
           <MembershipProvider>
           <SmoothScroll>
             <PageScrollRule />

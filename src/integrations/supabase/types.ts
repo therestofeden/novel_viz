@@ -512,6 +512,27 @@ export type Database = {
         }
         Relationships: []
       }
+      reader_shapes: {
+        Row: {
+          answers: Json
+          created_at: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          answers: Json
+          created_at?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          answers?: Json
+          created_at?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       recommendation_blocks: {
         Row: {
           block_type: string

@@ -9,6 +9,7 @@ import { track } from "@/lib/track";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { readPendingSave } from "@/lib/pending-save";
+import { waitingShape } from "@/lib/shape-store";
 
 type Mode = "signin" | "signup";
 
@@ -49,6 +50,8 @@ const Auth = () => {
   const [formError, setFormError] = useState<string | null>(null);
   // They came here from "Save to shelf": say the book is being kept for them.
   const [keeping] = useState(() => (rawNext ? readPendingSave()?.title ?? null : null));
+  // ...or from "Save my shape".
+  const [shape] = useState(waitingShape);
   // ...or from "Sign in to save" on a note: say their words are safe.
   const noteOn = (useLocation().state as { noteOn?: string } | null)?.noteOn;
 
@@ -171,6 +174,8 @@ const Auth = () => {
               ? mode === "signup"
                 ? `Create a free account and ${keeping} goes straight onto your shelf. It takes a minute.`
                 : `Sign in and ${keeping} goes straight onto your shelf.`
+              : shape
+              ? `${mode === "signup" ? "Create a free account" : "Sign in"} and your shape is saved${shape.loved.length ? ", with the three books you loved on your shelf" : ""}. We're keeping it for you.`
               : mode === "signup"
               ? "Save the books you've read, see the shape of your reading, and get recommendations that fit it. Free, and it takes a minute."
               : "Sign in to get back to your shelf, your notes and your recommendations."}

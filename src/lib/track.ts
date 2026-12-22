@@ -5,7 +5,8 @@ import { supabase } from "@/integrations/supabase/client";
 export type TrackEvent =
   | "signup" | "search_submitted" | "analysis_viewed" | "shelf_add" | "rating_set"
   | "note_saved" | "recommendation_clicked" | "feedback_sent" | "session_start"
-  | "buy_click" | "membership_viewed" | "membership_checkout" | "status_set";
+  | "buy_click" | "membership_viewed" | "membership_checkout" | "status_set"
+  | "shape_started" | "shape_drawn" | "shape_saved";
 
 type Props = Record<string, string | number | boolean | null>;
 

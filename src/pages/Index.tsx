@@ -61,6 +61,8 @@ const TabFallback = () => (
     <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
   </div>
 );
+// Signed-out home only; brings the list of well-known books with it.
+const DrawYourShapeAtHome = lazy(() => import("@/components/DrawYourShape"));
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { RefinementPrompts } from "@/components/RefinementPrompts";
 import { NotesSection } from "@/components/notes/NotesSection";
@@ -82,7 +84,9 @@ import { SpoilerStrip } from "@/components/SpoilerStrip";
 import type { ReadingStatus } from "@/components/ReadingStatusControl";
 import { useSpoilerView } from "@/hooks/useSpoilerView";
 import { loadNoteSummaries, type NoteSummary } from "@/lib/note-summaries";
+import { loadAnswers, onShapeSaved } from "@/lib/shape-store";
 import { loadView, summaryOpening } from "@/lib/spoilers";
+import type { Answers } from "@/lib/drawn-shape";
 import { tokenOverlap } from "@/lib/token-overlap";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -812,8 +816,11 @@ const Index = () => {
   };
   const [libraryProfile, setLibraryProfile] = useState<LibraryProfile | null>(null);
   const [noteSummaries, setNoteSummaries] = useState<Map<string, NoteSummary> | null>(null);
-  // Bumped by the first-run StarterShelf after each add, to re-read the home data.
+  // What they told us they like, plus every title on their shelf (so we never suggest one of them).
+  const [reader, setReader] = useState<{ id: string; answers: Answers | null | undefined; shelfTitles: string[] } | null>(null);
+  // Bumped by the first-run StarterShelf after each add, and when a drawn shape is saved, to re-read the home data.
   const [homeReload, setHomeReload] = useState(0);
+  useEffect(() => onShapeSaved(() => setHomeReload((k) => k + 1)), []);
 
   useEffect(() => {
     if (!user) {
@@ -823,11 +830,12 @@ const Index = () => {
       setHomeRecommendation(null);
       setLibraryProfile(null);
       setNoteSummaries(null);
+      setReader(null);
       return;
     }
     let cancelled = false;
     (async () => {
-      const [{ data: shelfRows }, { data: takeawayRows }, { data: overrideRows }, summaries] = await Promise.all([
+      const [{ data: shelfRows }, { data: takeawayRows }, { data: overrideRows }, summaries, answers] = await Promise.all([
         supabase.from("shelf_books").select("title, author, status, started_at, finished_at, cache_key, rating"),
         supabase
           .from("book_takeaways")
@@ -841,6 +849,7 @@ const Index = () => {
           .order("updated_at", { ascending: false })
           .limit(1),
         loadNoteSummaries(),
+        loadAnswers(user.id).catch(() => undefined), // unknown isn't the same as never drawn
       ]);
       if (cancelled) return;
       setNoteSummaries(summaries);
@@ -934,6 +943,7 @@ const Index = () => {
         });
       }
       setLibraryProfile({ finishedThisYear, books });
+      setReader({ id: user.id, answers, shelfTitles: rows.map((r) => r.title) });
 
       setNotesWaiting((takeawayRows ?? []).map((r) => ({ title: r.title, author: r.author })));
 
@@ -1416,8 +1426,8 @@ const Index = () => {
                           setSuggestOpen(false);
                         }
                       }}
-                      placeholder="Enter a title — fiction or nonfiction"
-                      className="w-full bg-transparent py-4 font-sans text-lg placeholder:text-muted-foreground/60 focus:outline-none"
+                      placeholder="Enter a title"
+                      className="w-full bg-transparent px-4 py-4 font-sans text-lg placeholder:text-muted-foreground/60 focus:outline-none"
                       disabled={loading}
                       autoFocus
                       role="combobox"
@@ -1695,6 +1705,7 @@ const Index = () => {
                 onOpen={openBookInline}
                 onWrite={(b) => navigate(`/book/${b.slug}?note=1`)}
                 noteSummaries={noteSummaries}
+                reader={reader?.id === user.id ? reader : undefined}
                 starter={
                   shelfCounts && shelfCounts.total < 3 ? (
                     <StarterShelf
@@ -1706,16 +1717,19 @@ const Index = () => {
                 }
               />
             ) : (
-              <div className="flex flex-col gap-16 md:gap-20">
-                <div className="flex flex-wrap items-center gap-10 md:gap-14 lg:flex-nowrap">
-                  <div className="flex min-w-0 flex-[1_1_460px] flex-col gap-6">
+              <div className="flex flex-col gap-14 md:gap-16">
+                {/* 2026-12-22: "Draw your shape" sits beside the search, so people can try
+                    the idea on themselves before they sign up. The two columns wrap when
+                    the drawing would get less than 640px. */}
+                <div className="flex flex-wrap items-center gap-10 md:gap-12">
+                  <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-6">
                     <span className="text-[13px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
                       A reading companion
                     </span>
-                    <h1 className="text-balance font-serif text-[3.5rem] font-normal leading-[0.95] tracking-[-0.03em] md:text-[5.75rem]">
+                    <h1 className="text-balance font-serif text-[3.5rem] font-normal leading-[0.95] tracking-[-0.03em] md:text-[4.75rem]">
                       See the <em className="italic text-[#19629A] dark:text-primary">shape</em> of any book.
                     </h1>
-                    <p className="max-w-[34rem] font-serif text-lg leading-[1.5] text-foreground/90 md:text-[1.3125rem]">
+                    <p className="max-w-[34rem] font-serif text-lg leading-[1.5] text-foreground/90 md:text-xl">
                       Type a title. Get its characters, its timeline and its DNA: twelve qualities drawn as one shape you
                       can compare, share and choose your next book by.
                     </p>
@@ -1743,10 +1757,14 @@ const Index = () => {
                       ))}
                     </p>
                   </div>
-                  <div className="min-w-0 flex-[1_1_480px]">
-                    <GlyphWall />
+                  <div className="w-full min-w-0 flex-[2_1_min(640px,100%)]">
+                    <Suspense fallback={<div aria-hidden="true" className="min-h-[830px] border border-foreground bg-foreground md:min-h-[600px]" />}>
+                      <DrawYourShapeAtHome />
+                    </Suspense>
                   </div>
                 </div>
+
+                <GlyphWall />
 
                 <div className="grid gap-10 border-t border-foreground pt-10 sm:grid-cols-3">
                   {[

@@ -3,13 +3,14 @@ import { Link } from "react-router-dom";
 
 import { GlyphPlate } from "@/components/GlyphPlate";
 import { glyphAxes, glyphSource, hasEnoughDna } from "@/lib/dna-glyph";
+import { cn } from "@/lib/utils";
 
 // PostgREST select with JSON-path aliases (title, book type, DNA only).
 // 2026-11-18: also skips placeholder titles (a row literally titled
 // "Unknown" was showing on the signed-out home page).
 const WALL_QUERY =
   "select=slug,title,kind:analysis->>bookType,dna:analysis->dna&is_validated=eq.true&slug=not.is.null&discovery_blocked=is.false&title=not.in.(Unknown,Untitled)&limit=80";
-const WALL_SIZE = 12;
+const WALL_SIZE = 6;
 
 type WallBook = {
   slug: string;
@@ -73,18 +74,18 @@ export function GlyphWall({ className }: { className?: string }) {
     };
   }, []);
 
-  if (books !== null && books.length < 6) return null;
+  if (books !== null && books.length < WALL_SIZE) return null;
 
   return (
     <ul
       className={
         className ??
-        "grid grid-cols-3 gap-3 pb-6 sm:grid-cols-4 md:grid-cols-3 md:gap-3.5 lg:grid-cols-4"
+        "grid grid-cols-3 gap-3 pb-6 md:grid-cols-6 md:gap-3.5"
       }
       aria-label="Books drawn as their DNA"
     >
       {(books ?? Array.from({ length: WALL_SIZE }, () => null)).map((b, i) => (
-        <li key={b?.slug ?? i} className={i % 2 === 1 ? "translate-y-5 md:translate-y-7" : undefined}>
+        <li key={b?.slug ?? i} className={cn(i % 3 === 1 && "translate-y-5", i % 2 === 1 ? "md:translate-y-7" : "md:translate-y-0")}>
           {b ? (
             <Link
               to={`/book/${b.slug}`}
