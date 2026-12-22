@@ -80,14 +80,21 @@ export async function loadNotes(key: string, userId: string | null): Promise<voi
   });
 }
 
-/** Applies a change to whatever this reader has on screen now. */
-function apply(key: string, change: (b: BookNotes) => Partial<BookNotes>): void {
-  const have = books.get(key);
-  if (have) publish(key, have.owner, { ...have.book, ...change(have.book) });
+/**
+ * Returns a way to show a change once it is saved. By then the reader may have
+ * signed out and someone else signed in: their page doesn't get it.
+ */
+function onScreen(key: string) {
+  const owner = books.get(key)?.owner;
+  return (change: (b: BookNotes) => Partial<BookNotes>): void => {
+    const have = books.get(key);
+    if (have && have.owner === owner) publish(key, have.owner, { ...have.book, ...change(have.book) });
+  };
 }
 
 /** `writtenAt` keeps the date of a note that is being brought back. */
 export async function addNote(key: string, userId: string, note: NewNote, writtenAt?: string): Promise<ReaderNote> {
+  const show = onScreen(key);
   const { data, error } = await supabase
     .from("reader_notes")
     .insert({ user_id: userId, cache_key: key, kind: "note", ...tidy(note), ...(writtenAt && { created_at: writtenAt }) })
@@ -95,25 +102,28 @@ export async function addNote(key: string, userId: string, note: NewNote, writte
     .single();
   if (error) throw error;
   const saved = fromRow(data as Row);
-  apply(key, (b) => ({ notes: [...b.notes, saved].sort((a, z) => a.createdAt.localeCompare(z.createdAt)) }));
+  show((b) => ({ notes: [...b.notes, saved].sort((a, z) => a.createdAt.localeCompare(z.createdAt)) }));
   return saved;
 }
 
 export async function changeNote(key: string, note: ReaderNote): Promise<void> {
+  const show = onScreen(key);
   const next = tidy(note);
   const { error } = await supabase.from("reader_notes").update({ ...next, updated_at: new Date().toISOString() }).eq("id", note.id);
   if (error) throw error;
-  apply(key, (b) => ({ notes: b.notes.map((n) => (n.id === note.id ? { ...n, text: next.note, place: next.place, about: next.about } : n)) }));
+  show((b) => ({ notes: b.notes.map((n) => (n.id === note.id ? { ...n, text: next.note, place: next.place, about: next.about } : n)) }));
 }
 
 export async function removeNote(key: string, id: string): Promise<void> {
+  const show = onScreen(key);
   const { error } = await supabase.from("reader_notes").delete().eq("id", id);
   if (error) throw error;
-  apply(key, (b) => ({ notes: b.notes.filter((n) => n.id !== id) }));
+  show((b) => ({ notes: b.notes.filter((n) => n.id !== id) }));
 }
 
 /** The one line per book. Saving it empty takes it away. */
 export async function saveLine(key: string, userId: string, text: string): Promise<void> {
+  const show = onScreen(key);
   const note = text.trim().slice(0, LINE_MAX);
   const mine = () => supabase.from("reader_notes");
   const line = notesFor(key).line;
@@ -121,7 +131,7 @@ export async function saveLine(key: string, userId: string, text: string): Promi
     if (!line) return;
     const { error } = await mine().delete().eq("id", line.id);
     if (error) throw error;
-    return apply(key, () => ({ line: null }));
+    return show(() => ({ line: null }));
   }
   const change = () =>
     mine()
@@ -136,5 +146,5 @@ export async function saveLine(key: string, userId: string, text: string): Promi
   if (error?.code === "23505") ({ data, error } = await change());
   if (error) throw error;
   if (!data) throw new Error("line_not_saved");
-  apply(key, () => ({ line: fromRow(data as Row) }));
+  show(() => ({ line: fromRow(data as Row) }));
 }

@@ -29,7 +29,7 @@ import { IdeasTab } from "@/components/IdeasTab";
 import { NotesSection } from "@/components/notes/NotesSection";
 import { PageNotes } from "@/components/notes/PageNotes";
 import { useSpoilerView } from "@/hooks/useSpoilerView";
-import { resetIdeaNotes } from "@/lib/idea-notes";
+import { loadIdeaMarks, marksFor, resetIdeaNotes, saveIdeaMark } from "@/lib/idea-notes";
 
 const KEY = "v3|sapiens||";
 const BOOK = {
@@ -104,6 +104,16 @@ describe("notes on ideas", () => {
     fireEvent.change(box, { target: { value: "keep me" } }); fireEvent.blur(box);
     await act(async () => {});
     expect(screen.getByDisplayValue("keep me")).toBeInTheDocument();
+  });
+
+  it("a save that arrives after signing out stays out of the next reader's page and browser", async () => {
+    await loadIdeaMarks(KEY, null, () => "");
+    const mark = { ideaId: "i1", claim: "Myths let strangers cooperate.", note: "private", starred: false };
+    await saveIdeaMark(KEY, "u1", mark); // u1's last words, still on their way
+    expect(m.calls).toHaveLength(1);
+    expect(marksFor(KEY)).toEqual({});
+    await saveIdeaMark(KEY, null, { ideaId: "i2", claim: "c", note: "", starred: true });
+    expect(local()).toMatchObject({ stars: ["i2"], notes: {} });
   });
 
   it("the starred button shows only starred ideas", async () => {

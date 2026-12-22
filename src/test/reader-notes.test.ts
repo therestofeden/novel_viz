@@ -63,6 +63,16 @@ describe("a reader's notes", () => {
     expect(texts()).toEqual([]);
   });
 
+  it("a save still on its way when the reader changes doesn't land on the next one's page", async () => {
+    await loadNotes(KEY, "u1");
+    await addNote(KEY, "u1", { text: "first", place: 1, about: null });
+    const [first] = notesFor(KEY).notes;
+    const late = [addNote(KEY, "u1", { text: "private", place: 5, about: null }), changeNote(KEY, { ...first, text: "changed" }), saveLine(KEY, "u1", "my line")];
+    await Promise.all([loadNotes(KEY, "u2"), ...late]);
+    expect(texts()).toEqual([]);
+    expect(notesFor(KEY).line).toBeNull();
+  });
+
   it("reads a book again after a failed load", async () => {
     db.refuse = { message: "offline" };
     await expect(loadNotes(KEY, "u1")).rejects.toBeTruthy();

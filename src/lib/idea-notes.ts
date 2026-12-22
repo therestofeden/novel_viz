@@ -127,10 +127,14 @@ export async function loadIdeaMarks(key: string, userId: string | null, claimOf:
 
 /** Changes one mark at once on screen, then saves it. Rejects if the account refused it. */
 export async function saveIdeaMark(key: string, userId: string | null, mark: IdeaMark): Promise<void> {
-  const book = books.get(key) ?? { marks: EMPTY, owner: userId };
+  // A note saves a moment after the typing stops. If the reader signed out in
+  // that moment, the page is someone else's by now: save it, don't show it.
+  const open = books.get(key);
+  const mine = !open || open.owner === undefined || open.owner === userId;
+  const book = mine && open ? open : { marks: mine || userId ? EMPTY : readLocal(key), owner: userId };
   const { [mark.ideaId]: before, ...rest } = book.marks;
   const marks = isEmpty(mark) ? rest : { ...rest, [mark.ideaId]: mark };
-  publish(key, { ...book, marks });
+  if (mine) publish(key, { ...book, marks });
   if (!userId) return writeLocal(key, marks);
 
   const { error } = isEmpty(mark)
@@ -139,7 +143,7 @@ export async function saveIdeaMark(key: string, userId: string | null, mark: Ide
   if (!error) return;
   // Not saved: a star goes back, but never throw away words someone typed.
   const now = books.get(key);
-  if (now && mark.note === (before?.note ?? "")) {
+  if (mine && now?.owner === book.owner && mark.note === (before?.note ?? "")) {
     const { [mark.ideaId]: _dropped, ...others } = now.marks;
     publish(key, { ...now, marks: before ? { ...others, [mark.ideaId]: before } : others });
   }
