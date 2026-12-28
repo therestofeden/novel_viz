@@ -96,6 +96,8 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
   const [perturbations, setPerturbations] = useState<Partial<Record<DnaAxisId, number>>>({});
   const [hydrated, setHydrated] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const savedNoteTimer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(savedNoteTimer.current), []);
   const saveTimer = useRef<number | null>(null);
   // The take already stored for this book, so opening a page never saves.
   const savedRef = useRef<{ key: string | null | undefined; sig: string }>({ key: null, sig: "{}" });
@@ -453,7 +455,8 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
       if (!error) {
         if (savedRef.current.key === cacheKey) savedRef.current = { key: cacheKey, sig };
         setSaveState("saved");
-        window.setTimeout(() => setSaveState("idle"), 1500);
+        window.clearTimeout(savedNoteTimer.current);
+        savedNoteTimer.current = window.setTimeout(() => setSaveState("idle"), 1500);
 
         // Fire-and-forget: fold this reader's take into the crowd consensus
         // server-side (Bayesian blend over the last 100 readers) and cache
