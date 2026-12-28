@@ -1,3 +1,4 @@
+import { readableParam } from "@/lib/book-url";
 import { FeedbackButton } from "@/components/FeedbackButton";
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -170,7 +171,7 @@ const Shelf = () => {
   // when we don't have a resolved slug for this cache_key.
   const openBook = (cacheKey: string, title: string) => {
     const slug = slugByCacheKey.get(cacheKey);
-    navigate(slug ? `/book/${slug}` : `/?book=${encodeURIComponent(title)}`);
+    navigate(slug ? `/book/${slug}` : `/?book=${readableParam(title)}`);
   };
 
   // Personal rating distribution — computed client-side from books already
@@ -497,7 +498,7 @@ const Shelf = () => {
                         to={
                           slugByCacheKey.get(b.cache_key)
                             ? `/book/${slugByCacheKey.get(b.cache_key)}`
-                            : `/?book=${encodeURIComponent(b.title)}`
+                            : `/?book=${readableParam(b.title)}`
                         }
                         className="inline-flex h-11 items-center bg-foreground px-5 text-[15px] font-medium text-background hover:bg-foreground/90"
                       >

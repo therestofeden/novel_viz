@@ -1,3 +1,4 @@
+import { readableParam } from "@/lib/book-url";
 import { useEffect, useMemo, useState, lazy, Suspense } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Loader2, Search } from "lucide-react";
@@ -263,7 +264,7 @@ const BookPage = () => {
           <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
             {titleHint ? (
               <Link
-                to={`/?book=${encodeURIComponent(titleHint)}`}
+                to={`/?book=${readableParam(titleHint)}`}
                 className="meta inline-flex items-center gap-2 border border-foreground bg-primary px-5 py-3 text-primary-foreground transition-colors hover:bg-primary-dark hover:text-white"
               >
                 → Analyze "{titleHint}"
@@ -458,7 +459,7 @@ const BookPage = () => {
                 onReanalyze={() => {
                   // BookPage is read-only — re-analyze is not available here.
                   // Redirect user to the home page with the book pre-filled.
-                  window.location.href = `/?book=${encodeURIComponent(analysis.title)}`;
+                  window.location.href = `/?book=${readableParam(analysis.title)}`;
                 }}
               />
             </Suspense>

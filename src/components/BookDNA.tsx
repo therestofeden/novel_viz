@@ -1,3 +1,4 @@
+import { readableParam } from "@/lib/book-url";
 import { toast } from "sonner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -645,7 +646,7 @@ export function BookDNA({ analysis, cacheKey, hideEnding = false }: BookDNAProps
   // No percentage on a low-confidence map: it would claim a precision we don't have.
   const pickLabel =
     recLoading || analysis.confidence === "low" ? "Our pick" : `Our pick · ${Math.round(activeRec.similarity)}%`;
-  const pickTo = kindredSlug ? `/book/${kindredSlug}` : `/?book=${encodeURIComponent(activeRec.title)}`;
+  const pickTo = kindredSlug ? `/book/${kindredSlug}` : `/?book=${readableParam(activeRec.title)}`;
   const pickPoster = (
     <BookPoster
       key="pick"

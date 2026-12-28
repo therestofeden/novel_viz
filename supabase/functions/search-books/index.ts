@@ -124,6 +124,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { getClientIp } from "../_shared/client-ip.ts";
 import { hashCacheKey } from "../_shared/cache-key.ts";
+import { needsEditionTitles, olSearchUrl } from "../_shared/ol-query.ts";
 
 const ALLOWED_ORIGINS = new Set([
   // Confirmed by Stefano (2026-07-09) as the actual live production origin.
@@ -401,11 +402,17 @@ type GBItem = { volumeInfo: GBVolumeInfo };
 // 3s) so a slow Google Books API doesn't tax every uncached query's latency
 // for a nice-to-have field. 2026-07-25 daily perf pass — observed a 3.4s
 // cache-miss search-books call in prod logs that traced to this timeout.
+// Without a key Google counts us against a shared daily quota that is usually
+// used up (429). Optional secret: GOOGLE_BOOKS_API_KEY.
+const GB_KEY = Deno.env.get("GOOGLE_BOOKS_API_KEY") ?? "";
 async function fetchGoogleBooks(query: string): Promise<GBItem[]> {
   try {
-    const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=30&printType=books`;
+    const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=30&printType=books${GB_KEY ? `&key=${GB_KEY}` : ""}`;
     const r = await fetch(url, { signal: AbortSignal.timeout(1200) });
-    if (!r.ok) return [];
+    if (!r.ok) {
+      console.warn(JSON.stringify({ fn: "search-books", error: "gb_fetch_failed", status: r.status, keyed: !!GB_KEY }));
+      return [];
+    }
     const json = await r.json();
     return (json?.items ?? []) as GBItem[];
   } catch {
@@ -659,9 +666,6 @@ function popularityScore(d: OLDoc): number {
   return editions + ratings + archive + englishBonus + penalty;
 }
 
-const OL_FIELDS =
-  "key,title,author_name,author_alternative_name,first_publish_year,edition_count,ratings_count,ia_count,language,editions,editions.title,editions.language";
-
 const ROUTE = "search-books-miss";
 const RATE_LIMIT = 60;
 
@@ -695,7 +699,10 @@ const FUZZY_ESCALATION_TIMEOUT_MS = 2500;
 // so 3000ms still gives 7-10x headroom over the typical case while cutting the
 // worst case by 40%. Kept above the 2500ms fanout/fuzzy timeouts since this is
 // the primary, not a nice-to-have, lookup.
-const PRIMARY_OL_TIMEOUT_MS = 3000;
+// 2026-12-28: 3000 -> 4500. Open Library is now often slower than 3 s, and a
+// reader who sees "not found" for a real book is worse off than one who waits
+// another second behind "Searching…". Canon and local matches don't wait for it.
+const PRIMARY_OL_TIMEOUT_MS = 4500;
 
 async function olFetch(url: string, timeoutMs = PRIMARY_OL_TIMEOUT_MS): Promise<OLDoc[]> {
   const res = await fetch(url, {
@@ -1007,13 +1014,13 @@ Deno.serve(async (req) => {
 
     const olT0 = performance.now();
     const baseUrl =
-      `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=40&fields=${OL_FIELDS}`;
+      olSearchUrl("q", q);
 
     const words = q.split(/\s+/).filter(Boolean);
     const isSingleWord = words.length === 1 && q.length >= 3;
     const looksLikeAuthor = words.length === 2;
     const authorUrl = (isSingleWord || looksLikeAuthor)
-      ? `https://openlibrary.org/search.json?author=${encodeURIComponent(q)}&limit=20&fields=${OL_FIELDS}`
+      ? olSearchUrl("author", q)
       : null;
 
     // 2026-07-30 daily perf pass: the fuzzy-escalation branch below used to
@@ -1030,7 +1037,7 @@ Deno.serve(async (req) => {
     // capped at its old 2500ms ceiling. Typical case (primary resolves in
     // 200-400ms per prod logs) is unaffected; worst case drops from ~5.5s to
     // ~3.5s.
-    const OL_TOTAL_BUDGET_MS = 3500;
+    const OL_TOTAL_BUDGET_MS = 5000; // 2026-12-28: was 3500, see PRIMARY_OL_TIMEOUT_MS
 
     const olFetchPromise = (async (): Promise<OLDoc[]> => {
       const stageT0 = performance.now();
@@ -1046,11 +1053,24 @@ Deno.serve(async (req) => {
       const arrays = await Promise.all(fetches);
       let result = arrays.flat();
 
+      // The light request found works, but only by a translated edition's title.
+      if (needsEditionTitles(q, result)) {
+        const left = OL_TOTAL_BUDGET_MS - (performance.now() - stageT0);
+        if (left > 300) {
+          try {
+            const withEditions = await olFetch(olSearchUrl("q", q, true), left);
+            const keys = new Set(withEditions.map((d) => d.key));
+            result = withEditions.concat(result.filter((d) => !keys.has(d.key)));
+            timings.editions_used = 1;
+          } catch (_e) { timings.editions_failed = 1; }
+        }
+      }
+
       if (result.filter((d) => pickDisplayTitle(q, d) !== null).length === 0) {
         const remainingBudgetMs = OL_TOTAL_BUDGET_MS - (performance.now() - stageT0);
         if (remainingBudgetMs > 300) {
           const fuzzyUrl =
-            `https://openlibrary.org/search.json?q=${encodeURIComponent(q + "~")}&limit=20&fields=${OL_FIELDS}`;
+            olSearchUrl("q", q + "~");
           try {
             const fuzzy = await olFetch(fuzzyUrl, Math.min(FUZZY_ESCALATION_TIMEOUT_MS, remainingBudgetMs));
             result = result.concat(fuzzy);
@@ -1109,7 +1129,9 @@ Deno.serve(async (req) => {
             (e) => { if (!done) { done = true; clearTimeout(timer); reject(e); } },
           );
         });
-      });
+      // 2026-12-28: without this a failed canon lookup rejected here too and
+      // threw away a perfectly good Open Library answer.
+      }, () => p);
 
     const gbPromise = fetchGoogleBooks(q);
     gbPromise.catch(() => {});
@@ -1473,7 +1495,7 @@ Deno.serve(async (req) => {
         if (escalationBudgetMs > 300) {
           try {
             const fuzzyDocs = await olFetch(
-              `https://openlibrary.org/search.json?q=${encodeURIComponent(q + "~")}&limit=20&fields=${OL_FIELDS}`,
+              olSearchUrl("q", q + "~"),
               Math.min(FUZZY_ESCALATION_TIMEOUT_MS, escalationBudgetMs),
             );
             timings.fuzzy_escalated = 1;
@@ -1631,9 +1653,13 @@ Deno.serve(async (req) => {
       // (the read path treats rows older than 24h as stale); after that the
       // next miss re-runs the full OL/GB merge.
       const GRACE_CACHE_FRESH_MS = 6 * 60 * 60 * 1000;
-      setMemoryCache(queryKey, baseResults);
+      // 2026-12-28: when Open Library failed, this list is only what the other
+      // sources had. Keeping it pinned "not found" (10 min here, 5 min in the
+      // browser) or an unrelated canon title (24 h in search_cache).
+      const olFailed = olResult.status === "rejected";
+      if (!olFailed) setMemoryCache(queryKey, baseResults);
 
-      if (baseResults.length > 0) {
+      if (baseResults.length > 0 && !olFailed) {
         const accessedAt = truncated
           ? new Date(Date.now() - (24 * 60 * 60 * 1000 - GRACE_CACHE_FRESH_MS)).toISOString()
           : new Date().toISOString();
@@ -1689,11 +1715,14 @@ Deno.serve(async (req) => {
     timings.total = Math.round(performance.now() - t0);
     console.log(JSON.stringify({ fn: "search-books", cache: "miss", q: queryKey, timings, n: finalResults.length }));
 
-    return new Response(JSON.stringify({ results: finalResults }), {
+    // `incomplete` tells the page the catalogue didn't answer, so it can say so
+    // instead of "we couldn't find that title".
+    const incomplete = olResult.status === "rejected";
+    return new Response(JSON.stringify({ results: finalResults, ...(incomplete ? { incomplete: true } : {}) }), {
       headers: {
         ...corsHeaders,
         "Content-Type": "application/json",
-        "Cache-Control": "private, max-age=300",
+        "Cache-Control": incomplete ? "no-store" : "private, max-age=300",
         "X-Cache": "MISS",
       },
     });

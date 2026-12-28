@@ -91,6 +91,7 @@ import { tokenOverlap } from "@/lib/token-overlap";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { readableParam, showBookUrl } from "@/lib/book-url";
 import { track } from "@/lib/track";
 import { cn, normalizeForSearch } from "@/lib/utils";
 import { isLikelyTypoOf } from "@/lib/typo-match";
@@ -436,6 +437,22 @@ const Index = () => {
   // ?book= deep-link effect compares against it so that our own URL write in
   // fetchAnalysis doesn't bounce back and trigger a second analysis.
   const lastRequestedBookRef = useRef<string | null>(null);
+  // 2026-12-28 (beta feedback): the search box used to lock for the ~30-60 s a
+  // new book takes. Now another title can be looked up meanwhile. Only the
+  // newest request (the "run") may touch the page; a book the reader moved on
+  // from finishes in the background and is announced in a toast.
+  const runRef = useRef(0);
+  const inFlightRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  // True once the reader edits the box while a book is loading.
+  const [searchEdited, setSearchEditedState] = useState(false);
+  const searchEditedRef = useRef(false);
+  const setSearchEdited = (v: boolean) => { searchEditedRef.current = v; setSearchEditedState(v); };
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
@@ -459,6 +476,9 @@ const Index = () => {
   const [suggestions, setSuggestions] = useState<BookSuggestion[]>([]);
   const [suggestLoading, setSuggestLoading] = useState(false);
   const [suggestOpen, setSuggestOpen] = useState(false);
+  // The catalogue didn't answer, which is not the same as "no such book".
+  const [suggestIncomplete, setSuggestIncomplete] = useState(false);
+  const [suggestRetry, setSuggestRetry] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
   const suppressNextFetchRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -603,6 +623,7 @@ const Index = () => {
       return;
     }
     const cacheKey = q.toLowerCase();
+    setSuggestIncomplete(false);
 
     // 1. Exact prior network result → instant.
     const cached = searchCacheRef.current.get(cacheKey);
@@ -679,7 +700,11 @@ const Index = () => {
           }
         }
         const finalResults = merged.slice(0, 8);
-        searchCacheRef.current.set(cacheKey, finalResults);
+        // A lookup the catalogue didn't answer must stay retryable: caching it
+        // made a real book "not found" for the rest of the visit.
+        const incomplete = !!json?.incomplete || !res.ok;
+        setSuggestIncomplete(incomplete);
+        if (!incomplete) searchCacheRef.current.set(cacheKey, finalResults);
         if (searchCacheRef.current.size > 120) {
           const firstKey = searchCacheRef.current.keys().next().value;
           if (firstKey) searchCacheRef.current.delete(firstKey);
@@ -691,13 +716,16 @@ const Index = () => {
         if ((err as Error).name !== "AbortError") {
           console.error("autocomplete error:", err);
         }
+        if (seq === searchSeqRef.current) setSuggestIncomplete(true);
       } finally {
         clearTimeout(timeoutId);
         if (seq === searchSeqRef.current) setSuggestLoading(false);
       }
-    }, 150);
+      // 2026-12-28: 150 -> 300 ms. Every pause in typing costs Open Library one to
+      // three requests, and it allows one per second.
+    }, 300);
     return () => clearTimeout(handle);
-  }, [title]);
+  }, [title, suggestRetry]);
 
 
   // Close on outside click
@@ -1011,8 +1039,27 @@ const Index = () => {
   const fetchAnalysis = async (bookTitle: string, refinement?: string, opts?: { reanalyze?: boolean }) => {
     const isReanalyze = !!opts?.reanalyze;
     const isRefine = !!refinement && !isReanalyze;
-    if (isRefine || isReanalyze) setRefining(true);
-    else setLoading(true);
+    const isFresh = !isRefine && !isReanalyze;
+    // Asking twice for a book that is already on its way would pay for it twice.
+    if (isFresh && inFlightRef.current.has(bookTitle)) {
+      toast(`Still mapping “${bookTitle}”`, { description: "We'll tell you when it's ready." });
+      return;
+    }
+    if (isFresh) inFlightRef.current.add(bookTitle);
+    const run = ++runRef.current;
+    // Not current either once the reader has gone to another page.
+    const isCurrent = () => mountedRef.current && runRef.current === run;
+    // Opening a map replaces the search box, so don't do it under someone who
+    // is typing the next title.
+    const mayOpen = () => isCurrent() && !(isFresh && searchEditedRef.current && searchInputRef.current?.value.trim());
+    let landed: { cached?: boolean; cacheKey?: string; slug?: string } = {};
+    setRefining(!isFresh);
+    setLoading(isFresh);
+    if (isFresh) {
+      setSearchEdited(false);
+      setSuggestOpen(false);
+      searchInputRef.current?.blur(); // puts the phone keyboard away
+    }
     setLastError(null);
     setStatusText("");
     setPreambleText("");
@@ -1028,7 +1075,7 @@ const Index = () => {
     if (!isRefine && !isReanalyze) {
       lastRequestedBookRef.current = bookTitle;
       if (new URLSearchParams(window.location.search).get("book") !== bookTitle) {
-        navigate({ pathname: "/", search: `?book=${encodeURIComponent(bookTitle)}` }, { replace: true });
+        navigate({ pathname: "/", search: `?book=${readableParam(bookTitle)}` }, { replace: true });
       }
     }
 
@@ -1149,6 +1196,8 @@ const Index = () => {
       let preambleAccum = "";
 
       const handleEvent = (event: string, data: any) => {
+        // The reader has moved on: keep the result and errors, leave the page alone.
+        if (!isCurrent() && event !== "analysis" && event !== "error") return;
         if (event === "status") {
           setStatusText(data?.text ?? "");
         } else if (event === "preamble") {
@@ -1162,11 +1211,7 @@ const Index = () => {
           // Normalise: legacy cached rows have no bookType → default to fiction
           const raw = data?.analysis;
           result = raw ? normalizeAnalysis(raw as Record<string, unknown>) : null;
-          setCachedHit(!!data?.cached);
-          if (!isRefine && !isReanalyze) track("analysis_viewed", { cached: !!data?.cached });
-          if (data?.cacheKey) setCacheKey(data.cacheKey);
-          if (data?.slug) setSlug(data.slug);
-          setAnalysisPreview(null); // full analysis supersedes preview
+          landed = { cached: !!data?.cached, cacheKey: data?.cacheKey, slug: data?.slug };
         } else if (event === "error") {
           errorMsg = data?.error ?? "Something went wrong";
           errorStatus = typeof data?.status === "number" ? data.status : undefined;
@@ -1252,7 +1297,7 @@ const Index = () => {
           if (!isTransient || attempt >= MAX_ATTEMPTS) throw err;
         }
         const backoff = 400 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 200);
-        setStatusText(`Reconnecting… (attempt ${attempt + 1}/${MAX_ATTEMPTS})`);
+        if (isCurrent()) setStatusText(`Reconnecting… (attempt ${attempt + 1}/${MAX_ATTEMPTS})`);
         await sleep(backoff);
       }
 
@@ -1260,6 +1305,18 @@ const Index = () => {
         throw lastErr instanceof Error
           ? lastErr
           : new Error("Unable to reach the server. Check your connection.");
+      }
+
+      if (!mayOpen()) {
+        if (isFresh && result.confidence !== "unknown_work") {
+          toast.success(`“${result.title}” is ready`, {
+            duration: 15000,
+            action: { label: "Open", onClick: () => openReadyBook(bookTitle) },
+          });
+        } else if (isFresh) {
+          toast.error(`We couldn't recognise “${bookTitle}”. Try adding the author's name.`);
+        }
+        return;
       }
 
       if (result.confidence === "unknown_work") {
@@ -1272,6 +1329,13 @@ const Index = () => {
         return;
       }
 
+      setCachedHit(!!landed.cached);
+      if (landed.cacheKey) setCacheKey(landed.cacheKey);
+      if (landed.slug) {
+        setSlug(landed.slug);
+        if (isFresh) showBookUrl(landed.slug);
+      }
+      if (isFresh) track("analysis_viewed", { cached: !!landed.cached });
       setAnalysis(result);
       // Reset to the first meaningful view for this book type
       if (!isRefine) {
@@ -1281,18 +1345,38 @@ const Index = () => {
     } catch (e) {
       console.error(e);
       const msg = e instanceof Error ? e.message : "Something went wrong";
+      if (!isCurrent()) {
+        if (isFresh) toast.error(`We couldn't map “${bookTitle}”`, { description: msg });
+        return;
+      }
       toast.error(msg);
       // Toast is transient and easy to miss (esp. if the user scrolled away
       // to watch the loading panel below). Keep a persistent, on-page copy
       // with a retry action until the user acts on it.
       if (!isRefine && !isReanalyze) setLastError(msg);
     } finally {
-      setLoading(false);
-      setRefining(false);
-      setStatusText("");
-      setPreambleText("");
-      setAnalysisPreview(null);
+      if (isFresh) inFlightRef.current.delete(bookTitle);
+      if (isCurrent()) {
+        setLoading(false);
+        setRefining(false);
+        setStatusText("");
+        setPreambleText("");
+        setAnalysisPreview(null);
+      }
     }
+  };
+
+  // "Open" on the toast for a book that finished in the background. It is in the
+  // library by now, so this is a cache hit.
+  const openReadyBook = (bookTitle: string) => {
+    if (!mountedRef.current) {
+      navigate({ pathname: "/", search: `?book=${readableParam(bookTitle)}` });
+      return;
+    }
+    if (searchInputRef.current && searchInputRef.current.value !== bookTitle) suppressNextFetchRef.current = true;
+    setTitle(bookTitle);
+    setActiveRefinement(null);
+    fetchAnalysis(bookTitle);
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -1317,7 +1401,7 @@ const Index = () => {
   };
 
   const handleRetryLastSearch = () => {
-    if (!title.trim() || loading) return;
+    if (!title.trim() || (loading && !searchEdited)) return;
     setActiveRefinement(null);
     fetchAnalysis(title.trim());
   };
@@ -1403,9 +1487,11 @@ const Index = () => {
                       )}
                     </div>
                     <input
+                      ref={searchInputRef}
                       value={title}
                       onChange={(e) => {
                         setTitle(e.target.value);
+                        setSearchEdited(true);
                         // Clear a stale error banner as soon as the user starts
                         // editing — it referred to the previous title, not this one.
                         if (lastError) setLastError(null);
@@ -1428,7 +1514,6 @@ const Index = () => {
                       }}
                       placeholder="Enter a title"
                       className="w-full bg-transparent px-4 py-4 font-sans text-lg placeholder:text-muted-foreground/60 focus:outline-none"
-                      disabled={loading}
                       autoFocus
                       role="combobox"
                       aria-expanded={suggestOpen}
@@ -1437,10 +1522,10 @@ const Index = () => {
                     <MagneticButton
                       type="submit"
                       strength={10}
-                      disabled={loading || !title.trim()}
+                      disabled={(loading && !searchEdited) || !title.trim()}
                       className="meta flex items-center gap-2 whitespace-nowrap border-l border-foreground bg-primary px-6 text-primary-foreground transition-colors hover:bg-foreground hover:text-background disabled:opacity-80"
                     >
-                      {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <>Map it</>}
+                      {loading && !searchEdited ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <>Map it</>}
                     </MagneticButton>
                   </div>
 
@@ -1464,8 +1549,21 @@ const Index = () => {
                       style={dropdownMaxHeight ? { maxHeight: dropdownMaxHeight } : undefined}
                     >
                       <li className="border-b border-foreground/30 bg-background px-4 py-2 text-sm text-muted-foreground">
-                        We couldn't find that title. If it's spelled right, you can still map it.
+                        {suggestIncomplete
+                          ? "The book catalogue isn't answering right now, so we can't check this title."
+                          : "We couldn't find that title. If it's spelled right, you can still map it."}
                       </li>
+                      {suggestIncomplete && (
+                        <li>
+                          <button
+                            type="button"
+                            onClick={() => setSuggestRetry((n) => n + 1)}
+                            className="flex w-full items-center gap-2 border-b border-foreground/20 px-4 py-3 text-left text-sm font-medium transition-colors hover:bg-foreground/10"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Search again
+                          </button>
+                        </li>
+                      )}
                       <li role="option">
                         <button
                           type="button"
@@ -1581,7 +1679,7 @@ const Index = () => {
                   {!cachedHit && !preambleText && (
                     <p className="px-4 py-3 text-[15px] text-foreground/85">
                       This book is new to NovelViz, so we're mapping it now. It usually takes about a minute, and
-                      it'll be instant for everyone after you.
+                      it'll be instant for everyone after you. You can look up another book in the meantime.
                     </p>
                   )}
                   {preambleText && (
@@ -1642,6 +1740,8 @@ const Index = () => {
             type="button"
             onClick={() => {
               lastRequestedBookRef.current = null;
+              runRef.current++; // a book still loading finishes in the background
+              setRefining(false);
               if (location.search) navigate({ pathname: "/", search: "" }, { replace: true });
               setAnalysis(null);
               setAnalysisPreview(null);
@@ -1748,7 +1848,6 @@ const Index = () => {
                               setTitle(s);
                               fetchAnalysis(s);
                             }}
-                            disabled={loading}
                             className="text-[#19629A] underline underline-offset-2 hover:text-foreground dark:text-primary"
                           >
                             {s}

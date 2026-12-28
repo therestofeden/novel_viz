@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { isPlaceholderName, resolveIdentity } from "../_shared/book-identity.ts";
 import { geminiFetchWithFallback, MODEL, GEMINI_BASE, MODEL_FALLBACKS, recordGeminiSpend, GEMINI_FAILURE_REASON_HEADER, describeGeminiFailure } from "../_shared/gemini.ts";
 import { buildCorsHeaders } from "../_shared/cors.ts";
 import { raceRateLimitHit } from "../_shared/rate-limit.ts";
@@ -1615,6 +1616,7 @@ Deno.serve(async (req) => {
           // Preview: fire early, send result as soon as it arrives.
           callPreview(supabase, GEMINI_API_KEY, title).then((preview) => {
             if (preview && preview.confidence !== "unknown_work") {
+              if (isPlaceholderName(preview.title)) preview.title = cleanTitle;
               send("analysis_preview", { preview });
             }
           });
@@ -1695,6 +1697,7 @@ Deno.serve(async (req) => {
         // slow/hanging metadata source shouldn't gate the whole analysis. If metadata
         // loses the race it's simply omitted; the prompt works fine without it.
         let metadataBlock = "";
+        let catalogueAuthor = "";
         if (!isRefine) {
           try {
             // K7: a bare canon title gets its canonical author before metadata
@@ -1707,7 +1710,10 @@ Deno.serve(async (req) => {
               ))(),
               new Promise<null>((resolve) => { metaTimer = setTimeout(() => resolve(null), 1500); }),
             ]).finally(() => { if (metaTimer !== undefined) clearTimeout(metaTimer); });
-            if (meta) metadataBlock = buildMetadataBlock(meta);
+            if (meta) {
+              metadataBlock = buildMetadataBlock(meta);
+              catalogueAuthor = meta.author ?? "";
+            }
           } catch (e) {
             console.warn("metadata fetch failed (non-fatal):", e);
           }
@@ -1779,6 +1785,12 @@ Deno.serve(async (req) => {
           });
           controller.close();
           return;
+        }
+
+        // Before anything uses the title: a book the model doesn't know must not
+        // be stored, keyed or shelved as "Unknown" (see _shared/book-identity.ts).
+        if (!isRefine) {
+          Object.assign(analysis, resolveIdentity(analysis, { title: cleanTitle, author: cleanAuthor || catalogueAuthor }));
         }
 
         // 2026-11-18: discovery guardrails. A pick that names a blocked book

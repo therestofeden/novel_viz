@@ -1,3 +1,4 @@
+import { readableParam } from "@/lib/book-url";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeftRight, Loader2, LogOut, RefreshCw, Sparkles, ThumbsUp, ThumbsDown, Ban, X } from "lucide-react";
@@ -491,7 +492,7 @@ const AntiShelf = () => {
                         <div className="flex items-center gap-2">
                           <BuyButton title={rec.title} author={rec.author} variant="ghost" />
                           <Link
-                            to={`/?book=${encodeURIComponent(rec.title)}`}
+                            to={`/?book=${readableParam(rec.title)}`}
                             className="meta border border-foreground bg-card px-2 py-1 hover:bg-foreground/10"
                           >
                             → Analyse
