@@ -7,6 +7,10 @@
  * haystack, so splitting it produced an empty word. Every query word "starts
  * with" an empty word, which gave those books 0.6 for ANY search of two words
  * or more: "fourth wing" suggested The Dhammapada and Emily Dickinson.
+ *
+ * 2026-12-28: a word of the book must have 3 letters to count as the start of
+ * a query word. "michela murgia" suggested Patti Smith's "M Train", because
+ * "michela" and "murgia" both start with "m".
  */
 export function tokenOverlap(queryTokens: string[], haystack: string): number {
   if (queryTokens.length === 0) return 0;
@@ -15,7 +19,7 @@ export function tokenOverlap(queryTokens: string[], haystack: string): number {
   let matched = 0;
   for (const q of queryTokens) {
     if (exact.has(q)) matched++;
-    else if (words.some((w) => w.startsWith(q) || q.startsWith(w))) matched += 0.6;
+    else if (words.some((w) => w.startsWith(q) || (w.length >= 3 && q.startsWith(w)))) matched += 0.6;
   }
   return matched / queryTokens.length;
 }

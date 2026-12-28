@@ -124,7 +124,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { getClientIp } from "../_shared/client-ip.ts";
 import { hashCacheKey } from "../_shared/cache-key.ts";
-import { needsEditionTitles, olSearchUrl } from "../_shared/ol-query.ts";
+import { needsEditionTitles, olSearchUrl, plainQuery, plainQuotes, simplerQuery, tooShortForCatalogue } from "../_shared/ol-query.ts";
 
 const ALLOWED_ORIGINS = new Set([
   // Confirmed by Stefano (2026-07-09) as the actual live production origin.
@@ -188,10 +188,11 @@ function transliterate(s: string): string {
   return out;
 }
 
+// 2026-12-28: typographic punctuation and combining accents count as Latin. The
+// curly apostrophe alone hid every catalogue title that uses one, such as
+// "L\u2019\u00e9tranger" by Camus, Open Library's own first hit.
 function isLatin(s: string): boolean {
-  if (!s) return false;
-  const non = s.replace(/[ -ɏ\s.,'"()\-–—&]/g, "");
-  return non.length === 0;
+  return !!s && !/[^\u0000-\u024F\u0300-\u036F\u1E00-\u1EFF\u02B0-\u02FF\u2000-\u206F\u20A0-\u20CF\u2100-\u214F]/.test(s);
 }
 
 // 2026-07-24: OL frequently stores classical/old-catalog author names in
@@ -243,6 +244,8 @@ function pickLatinAuthor(primary: string | undefined, alts: string[] | undefined
 }
 
 function pickDisplayTitle(query: string, d: { title?: string; editions?: { docs?: OLEditionDoc[] } }): string | null {
+  // Someone typing Chinese, Japanese or Russian wants the title in that script.
+  if (!isLatin(query)) return d.title ?? d.editions?.docs?.[0]?.title ?? null;
   const ownTitle = d.title && isLatin(d.title) ? d.title : null;
   const editionTitle = d.editions?.docs?.[0]?.title;
   const altTitle = editionTitle && isLatin(editionTitle) ? editionTitle : null;
@@ -278,7 +281,7 @@ function buildSearchCacheKey(q: string): string {
 }
 
 function normalizeForSearch(s: string): string {
-  return (s ?? "")
+  return plainQuotes(s ?? "")
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
@@ -610,6 +613,14 @@ function lexicalScore(query: string, title: string, author: string): number {
   if (t.startsWith(q)) score += isAuthorTokenMatch && partialWordOnly(0) ? 0 : 260;
   else if (t.includes(` ${q}`)) score += isAuthorTokenMatch && partialWordOnly(t.indexOf(` ${q}`) + 1) ? 0 : 180;
   else if (t.includes(q)) score += isAuthorTokenMatch ? 0 : 90;
+
+  // 2026-12-28: the query is this title plus its subtitle ("Chip War: The Fight
+  // for…") or plus its author ("resto qui balzano").
+  if (t.length >= 3 && q.length > t.length && q.startsWith(t) && !/[\p{L}\p{N}]/u.test(q.charAt(t.length))) {
+    const rest = q.slice(t.length);
+    const restWords = rest.split(/[^\p{L}\p{N}']+/u).filter((w) => w && !/^(di|by|de|von)$/.test(w));
+    if (/^\s*[:.(;–—-]/.test(rest) || (restWords.length > 0 && restWords.every((w) => a.includes(w)))) score += 260;
+  }
 
   const qTokens = q.split(" ").filter(Boolean);
   if (qTokens.length > 1) {
@@ -1013,14 +1024,15 @@ Deno.serve(async (req) => {
 
 
     const olT0 = performance.now();
+    const olQ = plainQuery(q) || q;
     const baseUrl =
-      olSearchUrl("q", q);
+      olSearchUrl("q", olQ);
 
     const words = q.split(/\s+/).filter(Boolean);
     const isSingleWord = words.length === 1 && q.length >= 3;
     const looksLikeAuthor = words.length === 2;
     const authorUrl = (isSingleWord || looksLikeAuthor)
-      ? olSearchUrl("author", q)
+      ? olSearchUrl("author", olQ)
       : null;
 
     // 2026-07-30 daily perf pass: the fuzzy-escalation branch below used to
@@ -1041,6 +1053,7 @@ Deno.serve(async (req) => {
 
     const olFetchPromise = (async (): Promise<OLDoc[]> => {
       const stageT0 = performance.now();
+      if (tooShortForCatalogue(olQ)) return []; // "It", "V.": canon and the page's own list have these
       const fetches: Promise<OLDoc[]>[] = [olFetch(baseUrl)];
       if (authorUrl) {
         fetches.push(
@@ -1058,7 +1071,7 @@ Deno.serve(async (req) => {
         const left = OL_TOTAL_BUDGET_MS - (performance.now() - stageT0);
         if (left > 300) {
           try {
-            const withEditions = await olFetch(olSearchUrl("q", q, true), left);
+            const withEditions = await olFetch(olSearchUrl("q", olQ, true), left);
             const keys = new Set(withEditions.map((d) => d.key));
             result = withEditions.concat(result.filter((d) => !keys.has(d.key)));
             timings.editions_used = 1;
@@ -1066,11 +1079,23 @@ Deno.serve(async (req) => {
         }
       }
 
-      if (result.filter((d) => pickDisplayTitle(q, d) !== null).length === 0) {
+      const nothingShown = () => !result.some((d) => pickDisplayTitle(q, d) !== null);
+      const simpler = nothingShown() ? simplerQuery(q) : null;
+      if (simpler) {
+        const left = OL_TOTAL_BUDGET_MS - (performance.now() - stageT0);
+        if (left > 300) {
+          try {
+            result = result.concat(await olFetch(olSearchUrl("q", simpler), left));
+            timings.simpler_used = 1;
+          } catch (_e) { timings.simpler_failed = 1; }
+        }
+      }
+
+      if (nothingShown()) {
         const remainingBudgetMs = OL_TOTAL_BUDGET_MS - (performance.now() - stageT0);
         if (remainingBudgetMs > 300) {
           const fuzzyUrl =
-            olSearchUrl("q", q + "~");
+            olSearchUrl("q", olQ + "~");
           try {
             const fuzzy = await olFetch(fuzzyUrl, Math.min(FUZZY_ESCALATION_TIMEOUT_MS, remainingBudgetMs));
             result = result.concat(fuzzy);
@@ -1224,7 +1249,7 @@ Deno.serve(async (req) => {
 
       for (const item of gbItems) {
         const vi = item.volumeInfo;
-        if (!vi.title || !isLatin(vi.title)) continue;
+        if (!vi.title || (!isLatin(vi.title) && isLatin(q))) continue;
         if (isMerchTitle(vi.title, q)) continue;
         const gbAuthor = normalizeAuthorCasing(vi.authors?.[0] ?? "Unknown");
         const dedupKey = `${normalizeForSearch(vi.title)}::${normalizeForSearch(gbAuthor)}`;
@@ -1495,7 +1520,7 @@ Deno.serve(async (req) => {
         if (escalationBudgetMs > 300) {
           try {
             const fuzzyDocs = await olFetch(
-              olSearchUrl("q", q + "~"),
+              olSearchUrl("q", olQ + "~"),
               Math.min(FUZZY_ESCALATION_TIMEOUT_MS, escalationBudgetMs),
             );
             timings.fuzzy_escalated = 1;

@@ -87,7 +87,7 @@ import { loadNoteSummaries, type NoteSummary } from "@/lib/note-summaries";
 import { loadAnswers, onShapeSaved } from "@/lib/shape-store";
 import { loadView, summaryOpening } from "@/lib/spoilers";
 import type { Answers } from "@/lib/drawn-shape";
-import { tokenOverlap } from "@/lib/token-overlap";
+import { indexBook, isIsbn, mergeSuggestions, searchLocal, type IndexedBook } from "@/lib/local-search";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -519,7 +519,6 @@ const Index = () => {
   // instant index becomes usable. Removed the unused field and its
   // string-concat + toLowerCase() computation; normHaystack (the field
   // actually used for scoring) is unaffected.
-  type IndexedBook = { title: string; author: string; popularity: number; normTitle: string; normAuthor: string; normHaystack: string };
   const popularIndexRef = useRef<IndexedBook[]>([]);
 
   useEffect(() => {
@@ -554,58 +553,12 @@ const Index = () => {
       .catch(() => fromFunction())
       .then((j) => {
         const rows = (j?.results ?? []) as Array<{ title: string; author: string; popularity: number; normTitle?: string; normAuthor?: string }>;
-        popularIndexRef.current = rows.map((b) => {
-          const normTitle = b.normTitle ?? normalizeForSearch(b.title);
-          const normAuthor = b.normAuthor ?? normalizeForSearch(b.author ?? "");
-          return {
-            title: b.title,
-            author: b.author ?? "",
-            popularity: b.popularity ?? 0,
-            normTitle,
-            normAuthor,
-            normHaystack: `${normTitle} ${normAuthor}`,
-          };
-        });
+        popularIndexRef.current = rows.map(indexBook);
       })
       .catch(() => { /* non-fatal — falls back to network search */ });
   }, []);
 
-  function searchLocalIndex(q: string, limit = 8): BookSuggestion[] {
-    const norm = normalizeForSearch(q);
-    if (!norm) return [];
-    const idx = popularIndexRef.current;
-    if (idx.length === 0) return [];
-    const scored: Array<{ b: IndexedBook; score: number }> = [];
-    // Pre-tokenize the query for the fuzzy pass (≥2-char tokens only)
-    const qTokens = norm.split(" ").filter((t) => t.length >= 2);
-    for (const b of idx) {
-      const t = b.normTitle;
-      const a = b.normAuthor;
-      const h = b.normHaystack;
-      let score = 0;
-      // Tier 1: exact / prefix / substring (accent-insensitive via normHaystack)
-      if (t === norm || a === norm) score = 1000;
-      else if (t.startsWith(norm)) score = 700;
-      else if (a.startsWith(norm)) score = 600;
-      else if (t.split(" ").some((w) => w.startsWith(norm))) score = 450;
-      else if (a.split(" ").some((w) => w.startsWith(norm))) score = 400;
-      else if (h.includes(norm)) score = 200;
-      else if (qTokens.length >= 2) {
-        // Tier 2: token-overlap fuzzy — handles "love at the time" ≈ "love in the time"
-        const overlap = tokenOverlap(qTokens, h);
-        if (overlap >= 0.6) score = Math.round(overlap * 180); // max ~180, below all Tier-1 scores
-      }
-      if (score === 0) continue;
-      scored.push({ b, score: score + b.popularity * 0.3 });
-    }
-    scored.sort((x, y) => y.score - x.score);
-    return scored.slice(0, limit).map((s) => ({
-      key: `local|${s.b.title}|${s.b.author}`,
-      title: s.b.title,
-      author: s.b.author || "Unknown",
-      cached: true,
-    }));
-  }
+  const searchLocalIndex = (q: string, limit = 8): BookSuggestion[] => searchLocal(popularIndexRef.current, q, limit);
 
   // ============================================================
   // TIER 2 — Network search (only when local results are thin).
@@ -689,17 +642,7 @@ const Index = () => {
         if (seq !== searchSeqRef.current) return; // stale
         const networkResults = (json?.results ?? []) as BookSuggestion[];
 
-        // Merge: local first (already shown), then any new network titles.
-        const seen = new Set(local.map((r) => `${r.title.toLowerCase()}|${r.author.toLowerCase()}`));
-        const merged = [...local];
-        for (const r of networkResults) {
-          const k = `${r.title.toLowerCase()}|${r.author.toLowerCase()}`;
-          if (!seen.has(k)) {
-            merged.push(r);
-            seen.add(k);
-          }
-        }
-        const finalResults = merged.slice(0, 8);
+        const finalResults = mergeSuggestions(q, local, networkResults);
         // A lookup the catalogue didn't answer must stay retryable: caching it
         // made a real book "not found" for the rest of the visit.
         const incomplete = !!json?.incomplete || !res.ok;
@@ -1389,6 +1332,11 @@ const Index = () => {
     // literal search in case the reader really meant what they typed.
     const typed = title.trim();
     const top = activeIndex < 0 ? suggestions[0] : undefined;
+    if (isIsbn(typed)) {
+      if (top) pickSuggestion(top);
+      else toast.error("We couldn't find that ISBN. Try the title instead.");
+      return;
+    }
     if (top && isLikelyTypoOf(typed, top.title)) {
       pickSuggestion(top);
       toast(`Showing “${top.title}”`, {
@@ -1551,7 +1499,9 @@ const Index = () => {
                       <li className="border-b border-foreground/30 bg-background px-4 py-2 text-sm text-muted-foreground">
                         {suggestIncomplete
                           ? "The book catalogue isn't answering right now, so we can't check this title."
-                          : "We couldn't find that title. If it's spelled right, you can still map it."}
+                          : isIsbn(title)
+                            ? "We couldn't find that ISBN. Try the title instead."
+                            : "We couldn't find that title. If it's spelled right, you can still map it."}
                       </li>
                       {suggestIncomplete && (
                         <li>
@@ -1564,6 +1514,7 @@ const Index = () => {
                           </button>
                         </li>
                       )}
+                      {!isIsbn(title) && (
                       <li role="option">
                         <button
                           type="button"
@@ -1577,6 +1528,7 @@ const Index = () => {
                           <span className="shrink-0 text-sm font-medium">Map it</span>
                         </button>
                       </li>
+                      )}
                     </ul>
                   )}
 

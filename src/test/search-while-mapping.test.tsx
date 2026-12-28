@@ -118,3 +118,12 @@ describe("when the book catalogue doesn't answer", () => {
     expect(searches).toEqual(["resto qui", "resto qui"]);
   });
 });
+
+it("never offers to map a bare ISBN nobody knows", async () => {
+  open();
+  fireEvent.change(box(), { target: { value: "9788804738879" } });
+  await screen.findByText(/couldn't find that ISBN/, {}, { timeout: 2000 });
+  fireEvent.submit(box().closest("form")!);
+  await settle();
+  expect(jobs).toHaveLength(0);
+});

@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { isPlaceholderName, resolveIdentity } from "../_shared/book-identity.ts";
+import { plainQuotes } from "../_shared/ol-query.ts";
 import { geminiFetchWithFallback, MODEL, GEMINI_BASE, MODEL_FALLBACKS, recordGeminiSpend, GEMINI_FAILURE_REASON_HEADER, describeGeminiFailure } from "../_shared/gemini.ts";
 import { buildCorsHeaders } from "../_shared/cors.ts";
 import { raceRateLimitHit } from "../_shared/rate-limit.ts";
@@ -853,7 +854,10 @@ function hasDna(a: Analysis): boolean {
 // ---------- Cache key ----------
 // v3 = added non-fiction support + bookType discriminant.
 const CACHE_VERSION = "v3";
+// Phones type a curly apostrophe, laptops a straight one: same book, same key.
 function buildCacheKey(title: string, author?: string): string {
+  title = plainQuotes(title);
+  author = plainQuotes(author ?? "");
   const t = title.trim().toLowerCase().replace(/\s+/g, " ");
   const a = (author ?? "").trim().toLowerCase().replace(/\s+/g, " ");
   return `${CACHE_VERSION}|${t}||${a}`;
@@ -862,11 +866,17 @@ function buildCacheKey(title: string, author?: string): string {
 // ---------- Slug ----------
 // Matches the SQL: lower, collapse non-alphanumeric runs to hyphens, trim edges.
 function slugify(title: string): string {
-  return title
+  const slug = title
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+  if (slug) return slug;
+  // Nothing left of a title in another script. An empty slug would be shared by
+  // all of them, so give each its own stable one.
+  let h = 0;
+  for (const ch of title.trim()) h = (Math.imul(h, 31) + ch.codePointAt(0)!) >>> 0;
+  return h ? `book-${h.toString(36)}` : "";
 }
 
 // Heuristic split: "Title by Author" → { title, author }
