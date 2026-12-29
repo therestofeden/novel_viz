@@ -85,3 +85,8 @@ Deno.test("buildCorsHeaders - Access-Control-Allow-Headers covers the Supabase c
   assertMatch(headers["Access-Control-Allow-Headers"], /authorization/);
   assertMatch(headers["Access-Control-Allow-Headers"], /apikey/);
 });
+
+Deno.test("buildCorsHeaders - lets browsers cache the preflight", () => {
+  const headers = buildCorsHeaders(reqWithOrigin("https://novel-viz.vercel.app"));
+  assertEquals(headers["Access-Control-Max-Age"], "7200");
+});

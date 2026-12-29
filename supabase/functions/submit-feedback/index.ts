@@ -3,6 +3,7 @@ import { buildCorsHeaders } from "../_shared/cors.ts";
 import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
+import { userTokenCandidate } from "../_shared/user-token.ts";
 import { validateFeedback } from "./sanitize.ts";
 
 // In-app feedback sink (MVP checklist B3). Anonymous allowed; JWT optional and
@@ -70,12 +71,12 @@ Deno.serve(async (req) => {
     if (!fb) return json(cors, 400, { error: "invalid" });
 
     let userId: string | null = null;
-    const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+    const token = userTokenCandidate(req.headers.get("authorization"));
     if (token) {
       try {
         const { data } = await withTimeout(admin.auth.getUser(token), { data: { user: null }, error: null } as unknown as Awaited<ReturnType<typeof admin.auth.getUser>>);
         userId = data?.user?.id ?? null;
-      } catch { /* anon key or invalid token -> anonymous */ }
+      } catch { /* invalid token -> anonymous */ }
     }
 
     const ins = await withTimeout(admin.from("feedback").insert({ ...fb, user_id: userId }), TIMED_OUT);

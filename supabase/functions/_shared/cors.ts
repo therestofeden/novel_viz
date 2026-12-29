@@ -63,6 +63,10 @@ const VERCEL_PREVIEW_RE = /^https:\/\/novel-viz-[a-z0-9-]+\.vercel\.app$/;
 const BASE_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
+  // 2026-12-29 (daily_backend): without this browsers re-ask permission before
+  // nearly every call (the default is 5 s), and each preflight is a full round
+  // trip plus a function invocation. Browsers cap it: Chrome 2 h, Safari 10 min.
+  "Access-Control-Max-Age": "7200",
   "Vary": "Origin",
 };
 

@@ -24,11 +24,12 @@ import Index from "@/pages/Index";
 type Job = { title: string; finish: (title?: string, slug?: string) => void };
 let jobs: Job[] = [];
 let searches: string[] = [];
+let searchInits: (RequestInit | undefined)[] = [];
 let searchReply: () => unknown = () => ({ results: [] });
 const enc = new TextEncoder();
 
 beforeEach(() => {
-  jobs = []; searches = []; searchReply = () => ({ results: [] });
+  jobs = []; searches = []; searchInits = []; searchReply = () => ({ results: [] });
   vi.clearAllMocks();
   window.history.replaceState(null, "", "/");
   Element.prototype.scrollIntoView = vi.fn();
@@ -36,7 +37,7 @@ beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} unobserve() {} });
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
-    if (url.includes("search-books")) { searches.push(new URL(url).searchParams.get("q")!); return new Response(JSON.stringify(searchReply())); }
+    if (url.includes("search-books")) { searchInits.push(init); searches.push(new URL(url).searchParams.get("q")!); return new Response(JSON.stringify(searchReply())); }
     if (url.includes("analyze-novel")) {
       const title = JSON.parse(String(init?.body)).title as string;
       let ctl!: ReadableStreamDefaultController<Uint8Array>;
@@ -126,4 +127,12 @@ it("never offers to map a bare ISBN nobody knows", async () => {
   fireEvent.submit(box().closest("form")!);
   await settle();
   expect(jobs).toHaveLength(0);
+});
+
+it("searches without auth headers, so the browser sends no CORS preflight first", async () => {
+  open();
+  fireEvent.change(box(), { target: { value: "resto qui" } });
+  await waitFor(() => expect(searches).toEqual(["resto qui"]), { timeout: 2000 });
+  expect([...new Headers(searchInits[0]?.headers).keys()]).toEqual([]);
+  expect(searchInits[0]?.method ?? "GET").toBe("GET");
 });

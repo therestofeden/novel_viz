@@ -3,6 +3,7 @@ import { buildCorsHeaders } from "../_shared/cors.ts";
 import { raceRateLimitHit } from "../_shared/rate-limit.ts";
 import { readJsonBodyBounded, PayloadTooLargeError } from "../_shared/body-limit.ts";
 import { getClientIp } from "../_shared/client-ip.ts";
+import { userTokenCandidate } from "../_shared/user-token.ts";
 import { validateBatch } from "./sanitize.ts";
 
 // First-party analytics sink (MVP checklist B1). Fire-and-forget from the client:
@@ -68,12 +69,12 @@ Deno.serve(async (req) => {
 
     // Optional user attribution: only trust a JWT that Supabase Auth verifies.
     let userId: string | null = null;
-    const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+    const token = userTokenCandidate(req.headers.get("authorization"));
     if (token) {
       try {
         const { data } = await withTimeout(admin.auth.getUser(token), { data: { user: null }, error: null } as unknown as Awaited<ReturnType<typeof admin.auth.getUser>>);
         userId = data?.user?.id ?? null;
-      } catch { /* anon key or invalid token -> anonymous */ }
+      } catch { /* invalid token -> anonymous */ }
     }
 
     await withTimeout(admin.from("app_events").insert(events.map((e) => ({ ...e, user_id: userId }))), TIMED_OUT);

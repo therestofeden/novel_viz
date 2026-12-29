@@ -488,18 +488,6 @@ const Index = () => {
   const searchCacheRef = useRef<Map<string, BookSuggestion[]>>(new Map());
   // Monotonic sequence to discard stale (out-of-order) responses.
   const searchSeqRef = useRef(0);
-  // Cache the auth token so we don't hit getSession() on every keystroke.
-  const tokenRef = useRef<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!cancelled) tokenRef.current = data.session?.access_token ?? null;
-    });
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => {
-      tokenRef.current = session?.access_token ?? null;
-    });
-    return () => { cancelled = true; sub.subscription.unsubscribe(); };
-  }, []);
 
   // ============================================================
   // TIER 1 — Local popular-books index (instant, zero network).
@@ -534,11 +522,8 @@ const Index = () => {
     const snapshotUrl = `${base}/storage/v1/object/public/public-snapshots/popular-books/v1.json`;
     const SNAPSHOT_MAX_AGE_MS = 48 * 60 * 60 * 1000;
     const fromFunction = () =>
+      // Public endpoint; no auth headers, so no CORS preflight (see the search call below).
       fetch(fnUrl, {
-        headers: {
-          apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
-        },
         signal: AbortSignal.timeout(LOCAL_INDEX_TIMEOUT_MS),
       }).then((r) => r.json());
     fetch(snapshotUrl, { signal: AbortSignal.timeout(2_500) })
@@ -632,12 +617,10 @@ const Index = () => {
       const timeoutId = setTimeout(() => ctrl.abort(), SEARCH_SUGGEST_TIMEOUT_MS);
       try {
         const endpoint = functionUrl("search-books", { q, limit: 8 });
-        const token = tokenRef.current ?? import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-        const headers: Record<string, string> = {
-          apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${token}`,
-        };
-        const res = await fetch(endpoint, { signal: ctrl.signal, headers });
+        // No apikey/Authorization on purpose (2026-12-29): search-books reads
+        // neither, and any such header makes the browser send a CORS preflight
+        // first. Preflights are cached per URL, so every new query paid one.
+        const res = await fetch(endpoint, { signal: ctrl.signal });
         const json = await res.json();
         if (seq !== searchSeqRef.current) return; // stale
         const networkResults = (json?.results ?? []) as BookSuggestion[];
