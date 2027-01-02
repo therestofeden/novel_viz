@@ -24,12 +24,13 @@ import Index from "@/pages/Index";
 type Job = { title: string; finish: (title?: string, slug?: string) => void };
 let jobs: Job[] = [];
 let searches: string[] = [];
+let searchUrls: string[] = [];
 let searchInits: (RequestInit | undefined)[] = [];
 let searchReply: () => unknown = () => ({ results: [] });
 const enc = new TextEncoder();
 
 beforeEach(() => {
-  jobs = []; searches = []; searchInits = []; searchReply = () => ({ results: [] });
+  jobs = []; searches = []; searchUrls = []; searchInits = []; searchReply = () => ({ results: [] });
   vi.clearAllMocks();
   window.history.replaceState(null, "", "/");
   Element.prototype.scrollIntoView = vi.fn();
@@ -37,7 +38,7 @@ beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} unobserve() {} });
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
-    if (url.includes("search-books")) { searchInits.push(init); searches.push(new URL(url).searchParams.get("q")!); return new Response(JSON.stringify(searchReply())); }
+    if (url.includes("search-books")) { searchInits.push(init); searchUrls.push(url); searches.push(JSON.parse(String(init?.body)).q); return new Response(JSON.stringify(searchReply())); }
     if (url.includes("analyze-novel")) {
       const title = JSON.parse(String(init?.body)).title as string;
       let ctl!: ReadableStreamDefaultController<Uint8Array>;
@@ -129,10 +130,13 @@ it("never offers to map a bare ISBN nobody knows", async () => {
   expect(jobs).toHaveLength(0);
 });
 
-it("searches without auth headers, so the browser sends no CORS preflight first", async () => {
+it("keeps the query out of the URL, and still sends no CORS preflight", async () => {
   open();
   fireEvent.change(box(), { target: { value: "resto qui" } });
   await waitFor(() => expect(searches).toEqual(["resto qui"]), { timeout: 2000 });
+  expect([...new URL(searchUrls[0]).searchParams.keys()]).toEqual(["forceFunctionRegion"]);
+  // A string body with no headers is a CORS "simple" request (text/plain).
+  expect(searchInits[0]?.method).toBe("POST");
+  expect(typeof searchInits[0]?.body).toBe("string");
   expect([...new Headers(searchInits[0]?.headers).keys()]).toEqual([]);
-  expect(searchInits[0]?.method ?? "GET").toBe("GET");
 });

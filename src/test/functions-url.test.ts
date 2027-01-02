@@ -10,7 +10,7 @@ describe("functionUrl", () => {
   });
   it("encodes query params round-trip", () => {
     const q = "Cent'anni di solitudine & more?";
-    const u = new URL(functionUrl("search-books", { q, limit: 8 }));
+    const u = new URL(functionUrl("resolve-buy-link", { q, limit: 8 }));
     expect(u.searchParams.get("q")).toBe(q);
     expect(u.searchParams.get("limit")).toBe("8");
     expect(u.searchParams.get("forceFunctionRegion")).toBe("eu-west-1");

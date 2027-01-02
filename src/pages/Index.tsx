@@ -616,11 +616,15 @@ const Index = () => {
       // server-side timeout style.
       const timeoutId = setTimeout(() => ctrl.abort(), SEARCH_SUGGEST_TIMEOUT_MS);
       try {
-        const endpoint = functionUrl("search-books", { q, limit: 8 });
-        // No apikey/Authorization on purpose (2026-12-29): search-books reads
-        // neither, and any such header makes the browser send a CORS preflight
-        // first. Preflights are cached per URL, so every new query paid one.
-        const res = await fetch(endpoint, { signal: ctrl.signal });
+        // The query goes in the body, not the URL (2027-01-02): the gateway logs
+        // full URLs next to the reader's IP address. No headers on purpose: a
+        // plain string body is sent as text/plain, and with no apikey,
+        // Authorization or JSON content type the browser makes no CORS preflight.
+        const res = await fetch(functionUrl("search-books"), {
+          method: "POST",
+          body: JSON.stringify({ q, limit: 8 }),
+          signal: ctrl.signal,
+        });
         const json = await res.json();
         if (seq !== searchSeqRef.current) return; // stale
         const networkResults = (json?.results ?? []) as BookSuggestion[];
