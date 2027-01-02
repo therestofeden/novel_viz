@@ -124,6 +124,8 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { getClientIp } from "../_shared/client-ip.ts";
 import { hashCacheKey } from "../_shared/cache-key.ts";
+import { PayloadTooLargeError } from "../_shared/body-limit.ts";
+import { errorForLog, readSearchInput, type SearchInput } from "../_shared/search-request.ts";
 import { needsEditionTitles, olSearchUrl, plainQuery, plainQuotes, simplerQuery, tooShortForCatalogue } from "../_shared/ol-query.ts";
 
 const ALLOWED_ORIGINS = new Set([
@@ -736,14 +738,18 @@ Deno.serve(async (req) => {
   const timings: Record<string, number> = {};
 
   try {
-    const url = new URL(req.url);
-    const qRaw = (url.searchParams.get("q") ?? "").trim();
-    // 2026-11-03 (daily_backend): a non-numeric ?limit= (e.g. "abc", "") used to
-    // become NaN, and slice(0, NaN) silently returned zero results. Parse
-    // defensively: anything non-finite falls back to the default of 6, and
-    // fractional values are floored before clamping to 1..10.
-    const limitParsed = Number(url.searchParams.get("limit") ?? 6);
-    const limit = Math.min(10, Math.max(1, Number.isFinite(limitParsed) ? Math.floor(limitParsed) : 6));
+    // The query arrives in the POST body so it stays out of the gateway's URL
+    // logs; see _shared/search-request.ts.
+    let input: SearchInput;
+    try {
+      input = await readSearchInput(req);
+    } catch (e) {
+      const tooLarge = e instanceof PayloadTooLargeError;
+      return new Response(JSON.stringify({ results: [], error: tooLarge ? "Request body too large" : "Invalid JSON body" }), {
+        status: tooLarge ? 413 : 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const { q: qRaw, limit } = input;
 
     if (qRaw.length < 2) {
       return new Response(JSON.stringify({ results: [] }), {
@@ -770,7 +776,7 @@ Deno.serve(async (req) => {
     const memoryResults = getMemoryCache(queryKey);
     if (memoryResults) {
       timings.total = Math.round(performance.now() - t0);
-      console.log(JSON.stringify({ fn: "search-books", cache: "memory", q: queryKey, timings }));
+      console.log(JSON.stringify({ fn: "search-books", cache: "memory", q_len: queryKey.length, timings }));
       return new Response(JSON.stringify({ results: memoryResults.slice(0, limit) }), {
         headers: {
           ...corsHeaders,
@@ -785,7 +791,7 @@ Deno.serve(async (req) => {
     if (memoryPrefixResults) {
       setMemoryCache(queryKey, memoryPrefixResults);
       timings.total = Math.round(performance.now() - t0);
-      console.log(JSON.stringify({ fn: "search-books", cache: "memory-prefix", q: queryKey, timings }));
+      console.log(JSON.stringify({ fn: "search-books", cache: "memory-prefix", q_len: queryKey.length, timings }));
       return new Response(JSON.stringify({ results: memoryPrefixResults.slice(0, limit) }), {
         headers: {
           ...corsHeaders,
@@ -941,7 +947,7 @@ Deno.serve(async (req) => {
       }
 
       timings.total = Math.round(performance.now() - t0);
-      console.log(JSON.stringify({ fn: "search-books", cache: "hit", q: queryKey, timings }));
+      console.log(JSON.stringify({ fn: "search-books", cache: "hit", q_len: queryKey.length, timings }));
 
       return new Response(JSON.stringify({ results: results.slice(0, limit) }), {
         headers: {
@@ -1175,7 +1181,7 @@ Deno.serve(async (req) => {
       const count = rateLimitResult.value;
       if (typeof count === "number" && count >= RATE_LIMIT) {
         timings.total = Math.round(performance.now() - t0);
-        console.log(JSON.stringify({ fn: "search-books", cache: "rate_limited", q: queryKey, timings }));
+        console.log(JSON.stringify({ fn: "search-books", cache: "rate_limited", q_len: queryKey.length, timings }));
         return new Response(JSON.stringify({ results: [], error: "rate_limited" }), {
           status: 429,
           headers: { ...corsHeaders, "Content-Type": "application/json", "Retry-After": "3600" },
@@ -1187,7 +1193,7 @@ Deno.serve(async (req) => {
 
     const canonRows: CanonRow[] = canonResult.status === "fulfilled" ? canonResult.value : [];
     if (canonResult.status === "rejected") {
-      console.error(JSON.stringify({ fn: "search-books", error: "canon_lookup_failed", message: String(canonResult.reason) }));
+      console.error(JSON.stringify({ fn: "search-books", error: "canon_lookup_failed", message: errorForLog(canonResult.reason) }));
       timings.canon_failed = 1;
     }
 
@@ -1203,7 +1209,7 @@ Deno.serve(async (req) => {
       if (olResult.status === "fulfilled") {
         docs = olResult.value;
       } else {
-        console.error(JSON.stringify({ fn: "search-books", error: "ol_fetch_failed", message: String(olResult.reason) }));
+        console.error(JSON.stringify({ fn: "search-books", error: "ol_fetch_failed", message: errorForLog(olResult.reason) }));
         docs = [];
         timings.ol_fetch_failed = 1;
       }
@@ -1720,7 +1726,7 @@ Deno.serve(async (req) => {
         if (!olOk && !gbOk) return;
         return buildResults(o, g, false).then(() => {
           timings.bg_full_merge = 1;
-          console.log(JSON.stringify({ fn: "search-books", cache: "bg_full_merge", q: queryKey, ms: Math.round(performance.now() - t0) }));
+          console.log(JSON.stringify({ fn: "search-books", cache: "bg_full_merge", q_len: queryKey.length, ms: Math.round(performance.now() - t0) }));
         });
       });
       // @ts-ignore — Deno EdgeRuntime
@@ -1739,7 +1745,7 @@ Deno.serve(async (req) => {
     }
 
     timings.total = Math.round(performance.now() - t0);
-    console.log(JSON.stringify({ fn: "search-books", cache: "miss", q: queryKey, timings, n: finalResults.length }));
+    console.log(JSON.stringify({ fn: "search-books", cache: "miss", q_len: queryKey.length, timings, n: finalResults.length }));
 
     // `incomplete` tells the page the catalogue didn't answer, so it can say so
     // instead of "we couldn't find that title".
@@ -1762,7 +1768,7 @@ Deno.serve(async (req) => {
     // runtime stack fragments) to an unauthenticated, public caller. Full
     // detail still goes to console.error below for debugging; the client only
     // gets a fixed string.
-    console.error(JSON.stringify({ fn: "search-books", error: "handler", message: String(err) }));
+    console.error(JSON.stringify({ fn: "search-books", error: "handler", message: errorForLog(err) }));
     return new Response(JSON.stringify({ results: [], error: "Unexpected server error" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },

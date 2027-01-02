@@ -17,7 +17,7 @@
 // `req.blob()`/`req.formData()` call and silently reopening the same class
 // of bug. There is no live gap today (confirmed by hand across every
 // current function before writing this script -- all 7 call sites still
-// use readJsonBodyBounded, and search-books/popular-books/health/db-
+// use readJsonBodyBounded, and popular-books/health/db-
 // maintenance don't read a body at all). But the timeout-guard history is
 // exactly this codebase's real failure mode: a bug class gets fixed
 // everywhere by hand, then quietly regresses one file at a time, a full
